@@ -1,11 +1,14 @@
 {
   "name": "solar-sandbox",
   "private": true,
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit -p packages/shared && tsc --noEmit -p packages/server && tsc --noEmit -p packages/client",
     "server": "bun run packages/server/src/index.ts",
-    "client": "cd packages/client && bun run dev"
+    "client": "cd packages/client && bun run dev",
+    "test": "bun test"
   },
   "devDependencies": {
     "typescript": "^5.5.0"

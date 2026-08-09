@@ -1,3 +1,4 @@
+import { blockById } from "./blocks";
 import type { PlanetConfig } from "./planet";
 import type { ScheduledTicks } from "./tick";
 
@@ -23,6 +24,13 @@ export function wrapU(world: WorldState, u: number): number {
   return ((u % n) + n) % n;
 }
 
+// Shortest signed horizontal distance from a to b around the wrap, in
+// [-n/2, n/2). ALL relative-u math (reach, aim, lerp, AI) goes through this —
+// code that subtracts u's directly is wrap-buggy by construction.
+export function wrapDelta(from: number, to: number, n: number): number {
+  return ((((to - from) % n) + n * 1.5) % n) - n / 2;
+}
+
 export function tileIndex(world: WorldState, u: number, v: number): number {
   if (v < 0 || v >= world.config.rows) {
     throw new Error(`row ${v} out of range 0..${world.config.rows - 1}`);
@@ -37,6 +45,17 @@ export function tileAt(world: WorldState, u: number, v: number): number {
 // Later: fires neighbor-changed events. Every tile mutation goes through here.
 export function setTile(world: WorldState, u: number, v: number, id: number): void {
   world.tiles[tileIndex(world, u, v)] = id;
+}
+
+// Collision query. Accepts fractional coordinates; above the surface is open
+// sky, below the last row is the core, which is ground.
+export function isSolidAt(world: WorldState, u: number, v: number): boolean {
+  const row = Math.floor(v);
+  if (row < 0) return false;
+  if (row >= world.config.rows) return true;
+  const n = world.config.columns;
+  const c = ((Math.floor(u) % n) + n) % n;
+  return blockById(world.tiles[row * n + c]).solid;
 }
 
 // FNV-1a over tick + tiles. Not unique per state — it's a tripwire: two runs

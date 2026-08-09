@@ -6,6 +6,7 @@ export interface InputFrame {
   aimX: number;     // unit vector from the player toward the aim point
   aimY: number;
   jump: boolean;
+  sprint: boolean;
   use: boolean;     // mine / place / interact, resolved by the held item
   hotbar: number;   // selected slot
 }
@@ -16,6 +17,7 @@ export const EMPTY_INPUT: InputFrame = {
   aimX: 0,
   aimY: 1,
   jump: false,
+  sprint: false,
   use: false,
   hotbar: 0,
 };
