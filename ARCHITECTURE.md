@@ -16,6 +16,18 @@ future work doesn't relitigate them. Change it when a decision actually changes.
 Phases 1–2 are where nearly all engine work lives. Everything later is content
 and data if the foundations below hold.
 
+Beyond the phases, three north-star visions. They are not mutually exclusive,
+none is committed to, and the rule is that **the tech must not foreclose any
+of them**:
+
+- **Terraria-in-space**: many planets, ordinary friend-server multiplayer.
+- **Shared galaxy**: fewer but persistent planets on a durable server;
+  players cross paths and find each other's discoveries.
+- **Living planets**: trees grow block by block, abandoned tunnels slowly
+  collapse, weather and a water cycle, creatures that dig and graze, moss
+  that turns stone to dirt. Expressed in the five time primitives below; the
+  hard problem is dormant time (see Efficiency model).
+
 ## Core invariants
 
 These are the load-bearing rules. Breaking one is an architecture change, not a
@@ -39,8 +51,8 @@ refactor.
 5. **The server sim is deterministic and closed.** It advances purely as a
    function of (state, tick's inbound messages). No `Math.random` (seeded PRNG
    carried in state), no wall clock (tick counter), no environment reads.
-   Worldgen hashes integers from the seed — a joining client regenerates
-   terrain locally and receives only deltas.
+   Worldgen hashes integers from the seed, so pristine terrain is
+   reproducible anywhere from one integer.
 6. **Rendering is a pure reader of state.** The renderer never mutates the sim.
 7. **All rates and gameplay constants are configuration.** One `config.ts` in
    shared. Gameplay constants are expressed in per-second units and converted
@@ -80,9 +92,18 @@ Consequences worth remembering:
 - Physics runs in tile units, so movement/feel is identical at every depth. A
   player is ~1.6 tiles tall everywhere and therefore physically smaller near
   the core. Depth zoom makes this invisible. This is world law; don't fight it.
-- A planet file is `{seed, size, biome tables, ore tables, palette}` plus the
-  delta log (changed tiles, entities, player data). Persistence is the server
-  compacting that to a flat file on an interval. No database until there's a
+- A planet file is `{seed, size, biome tables, ore tables, palette}` plus
+  saved state (tiles, entities, player data). **State transfer and
+  persistence are region-granular, never diff-from-genesis**: a pristine
+  region costs nothing (regenerate from seed), a touched region is a
+  compressed snapshot. A diff entry pays ~4 bytes to say *where*; a snapshot
+  pays 1 implied byte per tile and compresses 10–20x, so change-lists lose
+  once a region is meaningfully mutated — and a living world eventually
+  mutates everything. The seed's job is to make untouched space free, not to
+  be a base for patches. Live changes stream as events while connected.
+  Today the whole 240×66 planet is one region, sent whole on join — the
+  degenerate case of this model, not a different one. Persistence is the
+  server writing flat files on an interval; no database until there's a
   demonstrated reason.
 
 ## Time
@@ -117,18 +138,33 @@ timestamp, compute elapsed effect on wake — crops, furnaces). Planet-scale
 background life (weather, migrations), if ever wanted, is a deliberately
 coarse global system at a slow cadence — a separate, consciously spent budget.
 
+At galaxy scale the same rule goes planetary: **the world runs where there is
+an observer; elsewhere it sleeps and catches up on approach** (statistical
+fast-forward, designed per system: "9 days passed — advance trees ~k stages,
+settle this fraction of unsupported tunnel"). This is what makes the
+living-planets vision affordable. Today one 15k-tile planet just ticks
+everything, always — measured at effectively zero cost.
+
 ## Networking
 
 - **Topology**: one server owns one planet (later possibly several). Solo play
-  is the same server code in a Web Worker behind a loopback transport — solo
-  sessions exercise the multiplayer path every time. Visiting a friend's
-  planet is pointing your client at their server. Hosted always-on planets are
-  the same Bun process on a VPS; the only new needs are identity and
-  discovery, both deferred.
+  is the real Bun server on localhost — solo sessions exercise the multiplayer
+  path every time. A browser-embedded solo server (same code behind the
+  loopback transport) is a packaging option for later, not a maintained path
+  now. Visiting a friend's planet is pointing your client at their server.
+  Hosted always-on planets are the same Bun process on a VPS; the only new
+  needs are identity and discovery, both deferred.
 - **Transport abstraction**: tiny interface (`send`, `onMessage`) with two
-  implementations — WebSocket and same-process/Worker loopback.
+  implementations — WebSocket and same-process loopback (used by tests; the
+  insurance that embedded solo stays cheap to add).
 - **Protocol**: typed message unions in `shared/protocol.ts`, JSON first
-  (binary is a later optimization), with a version field from day one.
+  (binary is a later optimization), with a version field from day one. The
+  one exception: the join world snapshot rides as a binary blob.
+- **No client world prediction, including your own mining**: the client's
+  world is a mirror mutated only by server events; your block breaks when the
+  server says so. On a local server the round-trip is sub-millisecond; over
+  the internet the crack animation masks it. Revisit only after real latency
+  is felt and hated.
 - **Rates** (defaults, all configurable, tuned by play): server ticks at base
   rate; entity snapshots ~20Hz; client inputs ~20Hz. Tile changes are
   reliable events, not snapshots. Remote entities render ~100ms in the past,
@@ -205,6 +241,9 @@ migration, not a rewrite. That reversibility is the decision.
 - Entity model details — until creatures exist and counts are known
 - Final art style call — leaning world-anchored raw; revisit with real art
 - Hosted-server identity/auth/discovery — when hosted servers exist
+- Region size/boundaries — one boundary should eventually serve rendering
+  (camera-window texture), sync, storage, and the active-simulation set;
+  defined when planets outgrow "the whole planet is one region"
 - ECS — see above
 
 ## Build order (Phase 1 vertical slice)
@@ -213,9 +252,10 @@ Each step playable:
 
 1. Scaffold: workspace, config, registries with starter blocks, tick/cadence/
    scheduled-tick skeleton, transport interface + loopback, message log +
-   `hashWorld` stubs
-2. Shared sim: tile world, gravity/collision player controller
-3. Single-player through the Worker-embedded server
-4. Real WS server — two browser windows seeing each other move
-5. Mining/placing: block HP, drops, hotbar, all server-authoritative
-6. Movement/mining feel polish (open-ended, by design)
+   `hashWorld` stubs — done
+2. Shared sim: tile world, gravity/collision player controller — done
+3. Real WS server: welcome carries the world snapshot, clients report player
+   state, server relays and owns all tile changes — two browser windows
+   seeing each other move and mine
+4. Mining/placing: block HP, drops, hotbar, all server-authoritative
+5. Movement/mining feel polish (open-ended, by design)
