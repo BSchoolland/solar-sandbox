@@ -72,11 +72,11 @@ core is a solid rendered object, not tiles.
 
 Consequences worth remembering:
 
-- Column count `N` fixes the ring ratio, and therefore how many rings reach a
-  core of given relative size: `rings ≈ N·ln(R/r_core)/2π`. Planet size is one
-  honest parameter. Default medium: **N = 1440** (~435 rings to a 15% core,
-  ~600k tiles, a few MB of typed arrays). Size is a planet-file field; the
-  math supports any N.
+- A planet is `columns × rows` of tiles; both are planet-file fields and the
+  primary size parameters. The core's visual size is derived (`S^rows`), so
+  deep planets have small, distant cores — accepted, not fought. Default is
+  the prototype's 240×66 until playing the real game teaches us what sizes
+  should be.
 - Physics runs in tile units, so movement/feel is identical at every depth. A
   player is ~1.6 tiles tall everywhere and therefore physically smaller near
   the core. Depth zoom makes this invisible. This is world law; don't fight it.
