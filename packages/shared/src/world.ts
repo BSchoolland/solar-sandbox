@@ -6,6 +6,9 @@ export interface WorldState {
   config: PlanetConfig;
   tick: number;
   tiles: Uint8Array; // rows * columns block ids, indexed row * columns + column
+  // Counts tile mutations in this process. Caches (the renderer) compare it
+  // to notice changes — never serialized, synced, or hashed.
+  rev: number;
   scheduled: ScheduledTicks;
 }
 
@@ -15,6 +18,7 @@ export function createWorld(config: PlanetConfig): WorldState {
     config,
     tick: 0,
     tiles: new Uint8Array(config.rows * config.columns),
+    rev: 0,
     scheduled: new Map(),
   };
 }
@@ -45,6 +49,7 @@ export function tileAt(world: WorldState, u: number, v: number): number {
 // Later: fires neighbor-changed events. Every tile mutation goes through here.
 export function setTile(world: WorldState, u: number, v: number, id: number): void {
   world.tiles[tileIndex(world, u, v)] = id;
+  world.rev++;
 }
 
 // Collision query. Accepts fractional coordinates; above the surface is open
