@@ -1,0 +1,221 @@
+# Architecture
+
+A 2D mining/building/exploration game on round planets, multiplayer from day one.
+This document records the decisions we've made and — more importantly — why, so
+future work doesn't relitigate them. Change it when a decision actually changes.
+
+## The game, in phases
+
+1. Mine rare resources, build a base with blocks
+2. Tech tree, fight creatures
+3. Planet files: different planets, biomes on and below the surface
+4. Spaceships, travel to other planets (different stats, visuals, life, resources), visit friends' planets
+5. Aliens, bosses, more creatures, PVP
+6. Maybe: group expeditions, space battles, stations, ground vehicles, base automation
+
+Phases 1–2 are where nearly all engine work lives. Everything later is content
+and data if the foundations below hold.
+
+## Core invariants
+
+These are the load-bearing rules. Breaking one is an architecture change, not a
+refactor.
+
+1. **All game logic lives in rectangular tile space `(u, v)`.** `u` is the
+   column (wraps around the planet), `v` is depth (0 = surface, increasing
+   toward the core). Gravity is `+v`. The round planet is purely a rendering
+   projection. No system outside the renderer may reason in polar coordinates.
+2. **State is plain serializable data; behavior is code that operates on it.**
+   Typed arrays for tiles, plain records for entities. No per-instance state
+   trapped in object graphs. This is what makes netcode, saving, replay, and
+   headless testing fall out for free.
+3. **`shared` imports nothing from `server` or `client`.** If a file in shared
+   needs `window` or `Bun`, it is misplaced.
+4. **Server owns the world; each client owns its own player's movement**
+   (the Terraria model). Blocks, drops, mobs, inventories, damage: server.
+   Your own position and animation: your client. No prediction/rollback
+   anywhere. PVP hit registration is shooter's-client — this is a game for
+   friends; we do not build anti-cheat.
+5. **The server sim is deterministic and closed.** It advances purely as a
+   function of (state, tick's inbound messages). No `Math.random` (seeded PRNG
+   carried in state), no wall clock (tick counter), no environment reads.
+   Worldgen hashes integers from the seed — a joining client regenerates
+   terrain locally and receives only deltas.
+6. **Rendering is a pure reader of state.** The renderer never mutates the sim.
+7. **All rates and gameplay constants are configuration.** One `config.ts` in
+   shared. Gameplay constants are expressed in per-second units and converted
+   at boot, so changing tick rates never silently changes game feel.
+8. **The sim consumes `InputFrame`s** (move axis, aim vector, buttons, hotbar)
+   and never knows whether one came from keyboard, gamepad, or the network.
+   Keyboard+mouse and controller are both first-class from day one.
+
+## Repo layout
+
+```
+solar-sandbox/
+  packages/
+    shared/     # the actual game: sim, worldgen, protocol, registries, config
+    server/     # Bun: WebSocket host, authoritative loop, persistence, replay
+    client/     # Vite + TS: renderer, input, interpolation, UI
+  spikes/       # throwaway experiments; render-spike.html is the renderer reference
+```
+
+Bun workspaces. TypeScript everywhere, strict.
+
+## World model
+
+Log-polar grid: `N` columns at every depth. Ring radii shrink geometrically by
+`S = 1 - 2π/N` per ring so cells stay square at every depth (the map from tile
+space to world space is the complex exponential — conformal, so locally always
+rotation + uniform scale, never shear). Radius at depth `v` is `R·S^v`. The
+core is a solid rendered object, not tiles.
+
+Consequences worth remembering:
+
+- Column count `N` fixes the ring ratio, and therefore how many rings reach a
+  core of given relative size: `rings ≈ N·ln(R/r_core)/2π`. Planet size is one
+  honest parameter. Default medium: **N = 1440** (~435 rings to a 15% core,
+  ~600k tiles, a few MB of typed arrays). Size is a planet-file field; the
+  math supports any N.
+- Physics runs in tile units, so movement/feel is identical at every depth. A
+  player is ~1.6 tiles tall everywhere and therefore physically smaller near
+  the core. Depth zoom makes this invisible. This is world law; don't fight it.
+- A planet file is `{seed, size, biome tables, ore tables, palette}` plus the
+  delta log (changed tiles, entities, player data). Persistence is the server
+  compacting that to a flat file on an interval. No database until there's a
+  demonstrated reason.
+
+## Time
+
+One base clock; everything else is a cadence on top of it. Stolen largely from
+Minecraft, which got this right.
+
+- **Base tick** (default 60Hz, configurable): physics, player-adjacent
+  entities, anything that must feel instant.
+- **System cadences**: each system declares "every N ticks" (fluids every 5,
+  mob AI every 10, ...). Staggered so heavy systems don't share a tick.
+- **Block update events**: a tile change notifies neighbors, which may react
+  (sand falls, water finds an opening, machines notice inputs). Cost scales
+  with change, not world size.
+- **Scheduled ticks**: a priority queue of `(tick, position, kind)` for
+  anything that takes time — fire spread, fluid steps, growth. The queue only
+  holds real pending work; a quiet planet costs nothing.
+- **Random ticks**: active regions hand out a few random positions per tick to
+  tile types that opt in (grass spread, ambient change). Life without ever
+  scanning the world.
+
+These five primitives are the vocabulary for future world behavior. Prefer
+expressing a new idea in them over inventing a sixth.
+
+## Efficiency model
+
+**Simulation cost scales with activity near players, never with planet size.**
+The world is chunked (ring-band × column-range). Chunks near players are
+active; base-tick systems, random ticks, and AI touch only active chunks.
+Frozen chunks progress via lazy catch-up where design wants it (store a
+timestamp, compute elapsed effect on wake — crops, furnaces). Planet-scale
+background life (weather, migrations), if ever wanted, is a deliberately
+coarse global system at a slow cadence — a separate, consciously spent budget.
+
+## Networking
+
+- **Topology**: one server owns one planet (later possibly several). Solo play
+  is the same server code in a Web Worker behind a loopback transport — solo
+  sessions exercise the multiplayer path every time. Visiting a friend's
+  planet is pointing your client at their server. Hosted always-on planets are
+  the same Bun process on a VPS; the only new needs are identity and
+  discovery, both deferred.
+- **Transport abstraction**: tiny interface (`send`, `onMessage`) with two
+  implementations — WebSocket and same-process/Worker loopback.
+- **Protocol**: typed message unions in `shared/protocol.ts`, JSON first
+  (binary is a later optimization), with a version field from day one.
+- **Rates** (defaults, all configurable, tuned by play): server ticks at base
+  rate; entity snapshots ~20Hz; client inputs ~20Hz. Tile changes are
+  reliable events, not snapshots. Remote entities render ~100ms in the past,
+  interpolated between snapshots — that is the entire lag-hiding story.
+- **Interest management**: none at first (broadcast everything); chunk
+  subscription slots behind the same protocol when planets get real.
+
+## Replay, testing, logging
+
+The server records the starting state plus a tick-stamped log of every inbound
+message. Replaying that log headlessly (Bun, no client) reproduces the session
+byte for byte — golden master tests assert a final `hashWorld(state)`. This is
+also the bug-repro mechanism ("send me your session log") and a free demo
+recorder. `hashWorld` and the message log exist from the first commit; they
+are what make determinism trustworthy rather than aspirational.
+
+## Rendering
+
+Established by `spikes/render-spike.html`; the spike is the reference
+implementation for all of this.
+
+- **Pipeline**: draw everything axis-aligned into a flat tile-space texture (a
+  camera window, ~96×64 tiles, redrawn each frame — not the whole planet),
+  then one fragment-shader pass performs the inverse log-polar warp
+  (screen px → radius/angle → `(u,v)` → sample). The buffer extends above the
+  surface so airborne sprites exist. LOD swap to merged color bands at
+  whole-planet zoom.
+- **Look**: world-anchored pixels, raw nearest sampling (spike mode 1).
+  Texels rotate with the world; camera counter-rotation keeps the area near
+  screen center axis-aligned, so crawl lives only at the periphery. Fat-pixel
+  AA (mode 2) and screen-anchored pixelation (mode 4) remain one uniform away
+  if real art changes the verdict.
+- **The jitter theorem** (hard-won, do not rediscover): temporal aliasing is
+  *relative* phase change between grids. Rules: integer scales only onto the
+  buffer; snap every buffer-drawn position to the buffer texel grid; smooth
+  motion belongs to the whole frame, never to individual objects. On a single
+  world grid you choose who breathes — the world (snapped camera) or the
+  followed target (continuous camera). We escape the theorem with the
+  movement layer:
+- **Movement layer**: dynamic entities (players, mobs, items, vehicles,
+  projectiles) render in a screen-resolution pass after the warp, positioned
+  continuously (quantized to screen pixels, not world texels), via the general
+  transform: `(u,v)` → screen position + local rotation + depth scale. Their
+  pixels sit off the world grid; that is the accepted Terraria trade. Grid-
+  locked content lives in the buffer; movers live here.
+- **Art pipeline**: all visuals come from a sprite atlas. Hand-made pixel art
+  (Ben's, deliberately — the human fingerprint on the project), 16px tiles.
+  Placeholder generated art until then. Later: an in-game pixel editor as a
+  client debug panel — it is the only tool that can preview art under the
+  warp, in-world, live. Build it only after the game exists; tooling is where
+  hobby projects die.
+
+## Blocks, items, enemies: classes for behavior, data for state
+
+The flyweight pattern, i.e. how Minecraft does it. `WaterBlock extends Block`
+overrides `onNeighborChanged` / `onScheduledTick` — but exactly one instance
+exists, registered at its id; the world stores the id. Same for items
+(`onUse`, `onMine`) and enemy kinds (`updateAI` on a kind singleton operating
+on plain `{u, v, hp, ...}` records). Full OOP — inheritance, polymorphism,
+override-a-method-to-add-a-block — while state stays serializable, hashable,
+network-friendly. The line to hold: class instances are stateless behavior +
+static properties; anything per-tile or per-entity lives in the data.
+
+**ECS: deliberately deferred.** Plain kind-classes + records until composition
+pressure actually appears (machines that are containers that are vehicles).
+Because state is plain data, adding component-style optional fields later is a
+migration, not a rewrite. That reversibility is the decision.
+
+## Decisions parked, on purpose
+
+- Exact tick/net rates — configurable, tuned by playing, not by faith
+- Mining interaction — aim-vector + reach as the starting design, expect weeks
+  of feel iteration
+- Entity model details — until creatures exist and counts are known
+- Final art style call — leaning world-anchored raw; revisit with real art
+- Hosted-server identity/auth/discovery — when hosted servers exist
+- ECS — see above
+
+## Build order (Phase 1 vertical slice)
+
+Each step playable:
+
+1. Scaffold: workspace, config, registries with starter blocks, tick/cadence/
+   scheduled-tick skeleton, transport interface + loopback, message log +
+   `hashWorld` stubs
+2. Shared sim: tile world, gravity/collision player controller
+3. Single-player through the Worker-embedded server
+4. Real WS server — two browser windows seeing each other move
+5. Mining/placing: block HP, drops, hotbar, all server-authoritative
+6. Movement/mining feel polish (open-ended, by design)

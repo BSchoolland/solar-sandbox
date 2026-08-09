@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Render spike — flat buffer + polar warp</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#0b0e1a;
+    font-family: ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, sans-serif; }
+  canvas { display:block; width:100vw; height:100vh; }
+  .hud { position:absolute; color:#dfe6ff; user-select:none; }
+  #stats { top:12px; left:14px; font-size:13px; line-height:1.55; background:rgba(11,14,26,.55);
+    padding:8px 12px; border-radius:10px; backdrop-filter: blur(4px); }
+  #stats b { color:#ffd166; font-weight:600; }
+  #hint { bottom:12px; left:50%; transform:translateX(-50%); font-size:12.5px; opacity:.75;
+    background:rgba(11,14,26,.55); padding:6px 12px; border-radius:10px; white-space:nowrap; }
+  .tbtn { font-size:13px; cursor:pointer; border:1px solid rgba(154,163,192,.4);
+    background:rgba(11,14,26,.6); color:#9aa3c0; padding:8px 12px; border-radius:10px; text-align:left; }
+  .tbtn.on { color:#ffd166; border-color:rgba(255,209,102,.5); }
+  .tbtn small { display:block; font-size:10.5px; opacity:.8; color:#dfe6ff; margin-top:2px; }
+  #btns { top:12px; right:14px; display:flex; flex-direction:column; gap:8px; max-width:250px; }
+  #err { top:40%; left:50%; transform:translate(-50%,-50%); background:#5a1020; color:#ffd7d7;
+    padding:16px 20px; border-radius:10px; font-size:13px; max-width:80vw; white-space:pre-wrap; display:none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="stats" class="hud"></div>
+<div id="hint" class="hud">Fly: WASD / arrows · wheel: zoom · 1-4: render mode · Z: depth zoom · L: darkness · J: grid snap</div>
+<div id="btns" class="hud"></div>
+<div id="err" class="hud"></div>
+<script>
+"use strict";
+const fatal = m => { const e = document.getElementById("err"); e.style.display = "block"; e.textContent += m + "\n"; };
+
+// ---------- world (ported from POC) ----------
+const N = 240, TAU = Math.PI * 2, DTH = TAU / N, R = 1000;
+const S = 1 - DTH, LNS = Math.log(S), RINGS = 66;
+const CORE_R = R * Math.pow(S, RINGS);
+const radAt = v => R * Math.pow(S, v);
+const mod = c => ((c % N) + N) % N;
+
+const tiles = new Uint8Array(RINGS * N);
+function hash(a, b) { let h = (a * 374761393 + b * 668265263) ^ 0x9e3779b9;
+  h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0); }
+for (let ring = 0; ring < RINGS; ring++)
+  for (let c = 0; c < N; c++) {
+    let t;
+    if (ring === 0) t = 1;
+    else if (ring < 5) t = 2;
+    else if (ring < RINGS - 16) t = 3;
+    else if (ring < RINGS - 6) t = 4;
+    else t = 5;
+    if (ring > 3 && ring < RINGS - 3 && (hash(ring * 7 + 3, c) % 97) < 4) t = 0;
+    tiles[ring * N + c] = t;
+  }
+const isOre = (ring, c) => {
+  const t = tiles[ring * N + c];
+  return (t === 3 || t === 4) && (hash(ring, c * 3 + 1) % 29) === 0;
+};
+function exposedToAir(ring, c) {
+  if (ring === 0) return true;
+  if (tiles[ring * N + mod(c - 1)] === 0 || tiles[ring * N + mod(c + 1)] === 0) return true;
+  if (tiles[(ring - 1) * N + c] === 0) return true;
+  return ring < RINGS - 1 && tiles[(ring + 1) * N + c] === 0;
+}
+
+// ---------- lighting (ported, minus fog-of-war) ----------
+const lightArr = new Uint8Array(RINGS * N);
+const COST_AIR = 10, COST_ROCK = 75;
+let lw = { r0: 0, r1: -1, c0: 0, w: 0 };
+const lq = [];
+function relax(nidx, l) {
+  const nl = l - (tiles[nidx] ? COST_ROCK : COST_AIR);
+  if (nl > lightArr[nidx]) { lightArr[nidx] = nl; lq.push(nidx); }
+}
+function computeLight() {
+  const vr = Math.floor(P.v), uc = Math.floor(P.u);
+  const r0 = Math.max(0, vr - 26), r1 = Math.min(RINGS - 1, vr + 26);
+  const w = Math.min(N, 69), c0 = mod(uc - 34);
+  lw = { r0, r1, c0, w };
+  lq.length = 0;
+  for (let ring = r0; ring <= r1; ring++)
+    for (let dc = 0; dc < w; dc++) lightArr[ring * N + mod(c0 + dc)] = 0;
+  const seed = (ring, c, v) => {
+    const idx = ring * N + c;
+    const nl = v - (tiles[idx] ? COST_ROCK : COST_AIR);
+    if (nl > lightArr[idx]) { lightArr[idx] = nl; lq.push(idx); }
+  };
+  for (let dc = 0; dc < w; dc++) {
+    const c = mod(c0 + dc);
+    if (r0 === 0) seed(0, c, 255);
+    if (r1 === RINGS - 1) seed(RINGS - 1, c, 205);
+  }
+  if (vr >= 0 && vr < RINGS) seed(vr, mod(uc), 245);
+  for (let qi = 0; qi < lq.length; qi++) {
+    const idx = lq[qi], l = lightArr[idx];
+    const ring = (idx / N) | 0, c = idx % N;
+    if (ring > lw.r0) relax((ring - 1) * N + c, l);
+    if (ring < lw.r1) relax((ring + 1) * N + c, l);
+    const cl = mod(c - 1), cr = mod(c + 1);
+    if (mod(cl - c0) < w) relax(ring * N + cl, l);
+    if (mod(cr - c0) < w) relax(ring * N + cr, l);
+  }
+}
+function lightAt(ring, c) {
+  if (ring < lw.r0 || ring > lw.r1 || mod(c - lw.c0) >= lw.w) return ring <= 1 ? 235 : 0;
+  return lightArr[ring * N + c];
+}
+
+// ---------- placeholder atlas: deliberately adversarial pixel art ----------
+const TILE_PX = 16, ATLAS_W = 128, ATLAS_H = 64, COLS = 8;
+let sRnd = 987654321;
+const rnd = () => { sRnd = (sRnd * 1103515245 + 12345) >>> 0; return sRnd / 4294967296; };
+const PAL = {
+  1: { v: ["#5fbf60", "#54b356", "#6bc86b"], edge: "#2e6b33" },
+  2: { v: ["#8a5a3b", "#7d5136", "#946345"], edge: "#4a2d1c" },
+  3: { v: ["#8c8f9c", "#7f828f", "#989ba8", "#84879a"], edge: "#43465a" },
+  4: { v: ["#6d5560", "#5f4a54", "#7a5f6a"], edge: "#352730" },
+  5: { v: ["#a04f3a", "#94452f", "#ad5b43"], edge: "#4d2015" },
+};
+const hex2rgb = h => { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const shadeHex = (h, f) => { const [r, g, b] = hex2rgb(h);
+  return `rgb(${r * f | 0},${g * f | 0},${b * f | 0})`; };
+
+const atlas = document.createElement("canvas");
+atlas.width = ATLAS_W; atlas.height = ATLAS_H;
+const ac = atlas.getContext("2d");
+const px = (ox, oy, x, y, col) => { ac.fillStyle = col; ac.fillRect(ox + x, oy + y, 1, 1); };
+const spriteXY = i => [(i % COLS) * TILE_PX, ((i / COLS) | 0) * TILE_PX];
+
+function drawGround(i, base, edge, opts = {}) {
+  const [ox, oy] = spriteXY(i);
+  ac.fillStyle = base; ac.fillRect(ox, oy, TILE_PX, TILE_PX);
+  for (let y = 0; y < TILE_PX; y++)
+    for (let x = 0; x < TILE_PX; x++) {
+      const r = rnd();
+      if (r < 0.10) px(ox, oy, x, y, shadeHex(base, 0.82));
+      else if (r < 0.16) px(ox, oy, x, y, shadeHex(base, 1.15));
+    }
+  for (let y = TILE_PX - 3; y < TILE_PX; y++)                       // dithered bottom shading
+    for (let x = (y & 1); x < TILE_PX; x += 2) px(ox, oy, x, y, shadeHex(base, 0.75));
+  if (opts.grass) {
+    let h = 3;
+    for (let x = 0; x < TILE_PX; x++) {
+      h = Math.max(2, Math.min(5, h + ((rnd() * 3) | 0) - 1));
+      for (let y = 0; y < h; y++) px(ox, oy, x, y, rnd() < 0.25 ? "#6bc86b" : "#54b356");
+      if (rnd() < 0.2) px(ox, oy, x, h, "#3d8f44");
+    }
+  }
+  if (opts.cracks) {
+    let cx = 3 + (rnd() * 10) | 0, cy = 1;
+    while (cy < TILE_PX - 2) { px(ox, oy, cx, cy, edge);
+      cx = Math.max(1, Math.min(TILE_PX - 2, cx + ((rnd() * 3) | 0) - 1)); cy++; }
+  }
+  if (opts.glow) for (let k = 0; k < 6; k++) {
+    const gx = 2 + (rnd() * 12) | 0, gy = 2 + (rnd() * 12) | 0;
+    px(ox, oy, gx, gy, "#ffc46b"); px(ox, oy, gx + 1, gy, "#ff9d45");
+  }
+  ac.strokeStyle = edge; ac.lineWidth = 1;                          // 1px outline: worst case for shimmer
+  ac.strokeRect(ox + 0.5, oy + 0.5, TILE_PX - 1, TILE_PX - 1);
+  if (opts.grass) { ac.fillStyle = "#2e6b33"; ac.fillRect(ox, oy, TILE_PX, 1); }
+}
+function drawOre(i) {
+  const [ox, oy] = spriteXY(i);
+  ac.clearRect(ox, oy, TILE_PX, TILE_PX);
+  for (let k = 0; k < 3; k++) {
+    const gx = 2 + (rnd() * 10) | 0, gy = 2 + (rnd() * 10) | 0;
+    ac.fillStyle = "#7a5a14"; ac.fillRect(ox + gx - 1, oy + gy - 1, 4, 4);
+    ac.fillStyle = "#ffd34d"; ac.fillRect(ox + gx, oy + gy, 2, 2);
+    px(ox, oy, gx, gy, "#fff0c2");
+  }
+}
+function drawPlayer(i) {
+  const [ox, oy] = spriteXY(i);
+  ac.clearRect(ox, oy, TILE_PX, TILE_PX);
+  const cx = 7.5, cy = 7.5;
+  for (let y = 0; y < TILE_PX; y++)
+    for (let x = 0; x < TILE_PX; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+      if (d < 6.5) px(ox, oy, x, y, "#ffcf5c");
+      if (d >= 6.5 && d < 7.5) px(ox, oy, x, y, "#7a5a14");
+    }
+  for (let y = 0; y < TILE_PX; y++)
+    for (let x = 0; x < TILE_PX; x++) {
+      const d = Math.hypot(x - cx - 0.5, y - cy + 2);
+      if (d < 3.6) px(ox, oy, x, y, "#39445f");
+      if (d < 1.4) px(ox, oy, x - 1, y - 1, "#bfe3ff");
+    }
+}
+function drawWhite(i) {
+  const [ox, oy] = spriteXY(i);
+  ac.fillStyle = "#fff"; ac.fillRect(ox, oy, TILE_PX, TILE_PX);
+}
+const RECTS = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+let si = 0;
+for (let v = 0; v < 3; v++) { drawGround(si, PAL[1].v[v], PAL[1].edge, { grass: true }); RECTS[1].push(si++); }
+for (let v = 0; v < 3; v++) { drawGround(si, PAL[2].v[v], PAL[2].edge, {}); RECTS[2].push(si++); }
+for (let v = 0; v < 4; v++) { drawGround(si, PAL[3].v[v], PAL[3].edge, { cracks: true }); RECTS[3].push(si++); }
+for (let v = 0; v < 3; v++) { drawGround(si, PAL[4].v[v], PAL[4].edge, { cracks: true }); RECTS[4].push(si++); }
+for (let v = 0; v < 3; v++) { drawGround(si, PAL[5].v[v], PAL[5].edge, { glow: true }); RECTS[5].push(si++); }
+const SPR_ORE = si; drawOre(si++);
+const SPR_PLAYER = si; drawPlayer(si++);
+const SPR_WHITE = si; drawWhite(si++);
+const INSET = 0.02;
+const uvRect = i => {
+  const [ox, oy] = spriteXY(i);
+  return [(ox + INSET) / ATLAS_W, (oy + INSET) / ATLAS_H,
+          (ox + TILE_PX - INSET) / ATLAS_W, (oy + TILE_PX - INSET) / ATLAS_H];
+};
+
+// ---------- GL setup ----------
+const cvs = document.getElementById("c");
+const gl = cvs.getContext("webgl2", { antialias: false });
+if (!gl) fatal("WebGL2 not available");
+const SKY = 34;                     // buffered rings above the surface, covers the altitude cap
+const BW = N * TILE_PX, BH = (RINGS + SKY) * TILE_PX;
+
+function compile(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) fatal(gl.getShaderInfoLog(sh) + "\n" + src.slice(0, 300));
+  return sh;
+}
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) fatal(gl.getProgramInfoLog(p));
+  return p;
+}
+
+// pass 1: sprites -> flat tile-space buffer
+const spriteVS = `#version 300 es
+layout(location=0) in vec2 aCorner;
+layout(location=1) in vec4 aPosSize;
+layout(location=2) in vec4 aUV;
+layout(location=3) in vec4 aTint;
+uniform vec2 uBufTiles;
+out vec2 vUV; out vec4 vTint;
+void main() {
+  vec2 p = aPosSize.xy + (aCorner - 0.5) * 2.0 * aPosSize.zw;
+  p.y += ${SKY}.0;
+  gl_Position = vec4(p / uBufTiles * 2.0 - 1.0, 0.0, 1.0);
+  vUV = vec2(mix(aUV.x, aUV.z, aCorner.x), mix(aUV.y, aUV.w, aCorner.y));
+  vTint = aTint;
+}`;
+const spriteFS = `#version 300 es
+precision mediump float;
+uniform sampler2D uAtlas;
+in vec2 vUV; in vec4 vTint;
+out vec4 o;
+void main() {
+  vec4 c = texture(uAtlas, vUV) * vTint;
+  if (c.a < 0.01) discard;
+  o = c;
+}`;
+
+// pass 2: inverse log-polar warp, screen -> buffer sample
+const warpVS = `#version 300 es
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const warpFS = `#version 300 es
+precision highp float;
+uniform sampler2D uBuf;
+uniform vec2 uViewport;
+uniform float uZoom, uTh, uPlayerU, uTime;
+uniform vec2 uPlayerXY;
+uniform int uMode;
+out vec4 o;
+const float PI = 3.14159265358979;
+const float N = ${N}.0, DTH = ${DTH}, R = ${R}.0, LNS = float(${LNS}), RINGS = ${RINGS}.0, CORE_R = float(${CORE_R});
+const float SKY = ${SKY}.0;
+const vec2 BUF = vec2(${BW}.0, ${BH}.0);
+float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 skyCol(vec2 xy, float r) {
+  vec3 col = vec3(0.043, 0.055, 0.102);
+  vec2 cell = floor(xy / 30.0);
+  if (h21(cell) < 0.18) {
+    vec2 sp = (cell + 0.5 + vec2(h21(cell + 7.0), h21(cell + 13.0)) - 0.5) * 30.0;
+    float sd = length(xy - sp);
+    float sr = 0.8 + h21(cell + 3.0) * 1.2;
+    if (sd < sr) col = mix(col, vec3(0.80, 0.84, 1.0), smoothstep(sr, sr * 0.4, sd));
+  }
+  if (r < R * 1.10) col = mix(col, vec3(0.43, 0.67, 1.0), 0.10);
+  if (r < R * 1.045) col = mix(col, vec3(0.43, 0.67, 1.0), 0.10);
+  return col;
+}
+void main() {
+  vec2 fc = vec2(gl_FragCoord.x, uViewport.y - gl_FragCoord.y);
+  vec2 d = (fc - 0.5 * uViewport) / uZoom;
+  float ang = PI * 0.5 + uTh;
+  float ca = cos(ang), sa = sin(ang);
+  vec2 xy = uPlayerXY + mat2(ca, sa, -sa, ca) * d;
+  float r = length(xy);
+  float v = log(r / R) / LNS;
+  vec3 col;
+  if (v < -SKY) {
+    col = skyCol(xy, r);
+  } else if (v >= RINGS) {
+    float pulse = 1.0 + 0.03 * sin(uTime / 400.0);
+    col = vec3(1.0, 0.616, 0.271);
+    if (r < CORE_R * 0.66) col = vec3(1.0, 0.769, 0.42);
+    if (r < CORE_R * 0.32 * pulse) col = vec3(1.0, 0.941, 0.761);
+  } else {
+    float theta = atan(xy.y, xy.x);
+    float u = uPlayerU + (mod(theta / DTH - uPlayerU + N * 0.5, N) - N * 0.5);
+    vec2 t = vec2(u / N, (v + SKY) / (RINGS + SKY)) * BUF;
+    vec4 s;
+    if (uMode == 0) {
+      s = textureLod(uBuf, (floor(t) + 0.5) / BUF, 0.0);
+    } else if (uMode == 1) {
+      vec2 fw = max(fwidth(t), vec2(1e-6));
+      float lod = log2(max(fw.x, fw.y));
+      if (lod < 0.35) {
+        vec2 seam = floor(t + 0.5);
+        vec2 tt = seam + clamp((t - seam) / fw, vec2(-0.5), vec2(0.5));
+        s = textureLod(uBuf, tt / BUF, 0.0);
+      } else {
+        s = texture(uBuf, t / BUF);
+      }
+    } else {
+      s = texture(uBuf, t / BUF);
+    }
+    vec3 base = v < 0.0 ? skyCol(xy, r) : vec3(0.090, 0.075, 0.125);
+    col = mix(base, s.rgb, s.a);
+  }
+  o = vec4(col, 1.0);
+}`;
+
+// pass 3: nearest upscale of low-res warp output
+const blitFS = `#version 300 es
+precision mediump float;
+uniform sampler2D uTex;
+uniform vec2 uOutRes;
+out vec4 o;
+void main() { o = texture(uTex, gl_FragCoord.xy / uOutRes); }`;
+
+// movement layer: screen-res quad for entities that move off the world grid
+const entityVS = `#version 300 es
+layout(location=0) in vec2 aCorner;
+uniform vec2 uViewport, uCenter, uHalf;   // device px, y down
+uniform float uRot;
+uniform vec4 uUVRect;
+out vec2 vUV;
+void main() {
+  vec2 c = (aCorner - 0.5) * 2.0 * uHalf;
+  float cs = cos(uRot), sn = sin(uRot);
+  vec2 p = uCenter + vec2(c.x * cs - c.y * sn, c.x * sn + c.y * cs);
+  gl_Position = vec4(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0, 0.0, 1.0);
+  vUV = vec2(mix(uUVRect.x, uUVRect.z, aCorner.x), mix(uUVRect.y, uUVRect.w, aCorner.y));
+}`;
+const entityFS = `#version 300 es
+precision mediump float;
+uniform sampler2D uAtlas;
+in vec2 vUV;
+out vec4 o;
+void main() {
+  vec4 c = texture(uAtlas, vUV);
+  if (c.a < 0.01) discard;
+  o = c;
+}`;
+
+const progSprite = program(spriteVS, spriteFS);
+const progWarp = program(warpVS, warpFS);
+const progBlit = program(warpVS, blitFS);
+const progEntity = program(entityVS, entityFS);
+
+// atlas texture
+const atlasTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+// flat tile-space buffer FBO
+const bufTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, bufTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, BW, BH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+const bufFBO = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, bufFBO);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, bufTex, 0);
+
+// low-res FBO for screen-anchored mode (created on resize)
+const PIXEL_K = 3;
+let lowTex = null, lowFBO = null, lowW = 0, lowH = 0;
+function ensureLow(w, h) {
+  if (lowW === w && lowH === h) return;
+  lowW = w; lowH = h;
+  if (lowTex) { gl.deleteTexture(lowTex); gl.deleteFramebuffer(lowFBO); }
+  lowTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, lowTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  lowFBO = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, lowFBO);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, lowTex, 0);
+}
+
+// instanced sprite geometry
+const MAX_INST = RINGS * N + 4096, FLOATS = 12;
+const inst = new Float32Array(MAX_INST * FLOATS);
+let instCount = 0;
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const quadVBO = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quadVBO);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const instVBO = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, instVBO);
+gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+for (let loc = 1; loc <= 3; loc++) {
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, FLOATS * 4, (loc - 1) * 16);
+  gl.vertexAttribDivisor(loc, 1);
+}
+gl.bindVertexArray(null);
+
+function pushSprite(u, v, hw, hh, rect, rr, gg, bb, aa) {
+  if (instCount >= MAX_INST) return;
+  const o = instCount * FLOATS;
+  inst[o] = u; inst[o + 1] = v; inst[o + 2] = hw; inst[o + 3] = hh;
+  inst[o + 4] = rect[0]; inst[o + 5] = rect[1]; inst[o + 6] = rect[2]; inst[o + 7] = rect[3];
+  inst[o + 8] = rr; inst[o + 9] = gg; inst[o + 10] = bb; inst[o + 11] = aa;
+  instCount++;
+}
+
+const TILE_RECTS = {};
+for (const t of [1, 2, 3, 4, 5]) TILE_RECTS[t] = RECTS[t].map(uvRect);
+const ORE_RECT = uvRect(SPR_ORE), PLAYER_RECT = uvRect(SPR_PLAYER), WHITE_RECT = uvRect(SPR_WHITE);
+
+// ---------- player, input, particles ----------
+const P = { u: N * 0.25, v: -9, vu: 0, vv: 0 };
+const V_MIN = Math.log(2.4) / LNS;
+let broken = 0, depthZoom = true, darknessOn = true, mode = 1, wheel = 1;
+// Sprites can only exist ON the buffer texel grid, so during motion either the camera
+// quantizes with the player (world steps by texels) or runs continuous (player drifts <1 texel).
+let snapMode = 3;                   // 0 off · 1 strict grid · 2 smooth scroll · 3 movement layer
+const snapSpr = x => snapMode ? Math.round(x * TILE_PX) / TILE_PX : x;
+const snapCam = x => snapMode === 1 ? Math.round(x * TILE_PX) / TILE_PX : x;
+{ // ?u= &v= &mode= &wheel= — start state for testing/screenshots
+  const q = new URLSearchParams(location.search);
+  if (q.has("u")) P.u = +q.get("u");
+  if (q.has("v")) P.v = +q.get("v");
+  if (q.has("mode")) mode = Math.max(0, Math.min(3, +q.get("mode")));
+  if (q.has("wheel")) wheel = +q.get("wheel");
+}
+
+const keys = {};
+addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  keys[k] = true;
+  if (["1", "2", "3", "4"].includes(k)) setMode(+k - 1);
+  if (k === "z") setDepthZoom(!depthZoom);
+  if (k === "l") setDarkness(!darknessOn);
+  if (k === "j") setSnap((snapMode + 1) % 4);
+  if ([" ", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) e.preventDefault();
+});
+addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+addEventListener("wheel", e => {
+  wheel *= Math.pow(1.0015, -e.deltaY);
+  wheel = Math.max(0.15, Math.min(6, wheel));
+}, { passive: true });
+
+const parts = [];
+function burst(ring, c, hexCol) {
+  const [rr, gg, bb] = hex2rgb(hexCol);
+  for (let i = 0; i < 6; i++) {
+    const d = Math.random() * TAU, sp = 3 + Math.random() * 8;
+    parts.push({ u: c + 0.5, v: ring + 0.5,
+      vu: Math.cos(d) * sp * 0.3, vv: Math.sin(d) * sp * 0.3,
+      life: 0.5 + Math.random() * 0.25, t: 0, s: 0.07 + Math.random() * 0.07,
+      r: rr / 255, g: gg / 255, b: bb / 255 });
+  }
+}
+
+// ---------- HUD ----------
+const MODES = [
+  ["World pixels · raw nearest", "texels rotate with the world, no filtering — shows the crawl"],
+  ["World pixels · fat-pixel AA", "texels rotate, seams antialiased by coverage — the stable version"],
+  ["Smooth · hi-res control", "plain trilinear sampling — the non-pixel-art baseline"],
+  ["Screen pixels · pixelate post", "smooth warp downsampled to a fixed screen grid (A Short Hike style)"],
+];
+const btns = document.getElementById("btns");
+const modeBtns = MODES.map((m, i) => {
+  const b = document.createElement("button");
+  b.className = "tbtn";
+  b.innerHTML = `[${i + 1}] ${m[0]}<small>${m[1]}</small>`;
+  b.addEventListener("click", () => setMode(i));
+  btns.appendChild(b);
+  return b;
+});
+const zoomBtn = document.createElement("button");
+zoomBtn.className = "tbtn";
+zoomBtn.addEventListener("click", () => setDepthZoom(!depthZoom));
+btns.appendChild(zoomBtn);
+const darkBtn = document.createElement("button");
+darkBtn.className = "tbtn";
+darkBtn.addEventListener("click", () => setDarkness(!darknessOn));
+btns.appendChild(darkBtn);
+const snapBtn = document.createElement("button");
+snapBtn.className = "tbtn";
+snapBtn.addEventListener("click", () => setSnap((snapMode + 1) % 4));
+btns.appendChild(snapBtn);
+function setMode(m) { mode = m; modeBtns.forEach((b, i) => b.className = i === m ? "tbtn on" : "tbtn"); }
+function setDepthZoom(v) { depthZoom = v;
+  zoomBtn.innerHTML = `[Z] Depth zoom: ${v ? "ON" : "OFF"}<small>${v ? "blocks feel constant at any depth" : "true world scale"}</small>`; }
+function setDarkness(v) { darknessOn = v;
+  darkBtn.innerHTML = `[L] Darkness: ${v ? "ON" : "OFF"}<small>${v ? "light spreads from sky, lamp, core" : "everything fully lit"}</small>`; }
+const SNAP_LABELS = [
+  ["OFF", "continuous everything — player fizzes & wobbles"],
+  ["STRICT GRID", "camera snapped with player — player pinned, world steps by texels"],
+  ["SMOOTH SCROLL", "continuous camera, sprites on grid — smooth world, player drifts &lt;1 texel"],
+  ["MOVEMENT LAYER", "player rendered at screen res, off the world grid — both smooth"],
+];
+function setSnap(v) { snapMode = v;
+  snapBtn.innerHTML = `[J] Snap: ${SNAP_LABELS[v][0]}<small>${SNAP_LABELS[v][1]}</small>`; }
+setMode(mode); setDepthZoom(true); setDarkness(true); setSnap(snapMode);
+
+// ---------- resize ----------
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cvs.width = W * DPR; cvs.height = H * DPR;
+}
+addEventListener("resize", resize); resize();
+
+// ---------- main loop ----------
+let last = performance.now(), fps = 60, dbgDone = false;
+const stats = document.getElementById("stats");
+
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  fps = fps * 0.95 + (1 / Math.max(dt, 1e-4)) * 0.05;
+  last = now;
+
+  let ax = 0, ay = 0;
+  if (keys["a"] || keys["arrowleft"]) ax -= 1;
+  if (keys["d"] || keys["arrowright"]) ax += 1;
+  if (keys["w"] || keys["arrowup"]) ay -= 1;
+  if (keys["s"] || keys["arrowdown"]) ay += 1;
+  const im = Math.hypot(ax, ay); if (im > 1) { ax /= im; ay /= im; }
+
+  const ACC = 55, MAXV = 15, DRAG = 6.5;
+  P.vu += ax * ACC * dt; P.vv += ay * ACC * dt;
+  P.vu -= P.vu * Math.min(DRAG * dt, 1); P.vv -= P.vv * Math.min(DRAG * dt, 1);
+  const sp = Math.hypot(P.vu, P.vv);
+  if (sp > MAXV) { P.vu *= MAXV / sp; P.vv *= MAXV / sp; }
+  P.u += P.vu * dt; P.v += P.vv * dt;
+  P.u = mod(P.u);
+  if (P.v < V_MIN) { P.v = V_MIN; P.vv = Math.max(P.vv, 0); }
+  const V_CORE = RINGS - 0.15;
+  if (P.v > V_CORE) { P.v = V_CORE; P.vv = Math.min(P.vv, 0) * 0.35 - 1.2; }
+
+  const pr = 0.62, ur = Math.floor(P.v), uc = Math.floor(P.u);
+  for (let dr = -1; dr <= 1; dr++) {
+    const ring = ur + dr; if (ring < 0 || ring >= RINGS) continue;
+    for (let dc = -1; dc <= 1; dc++) {
+      const c = mod(uc + dc), idx = ring * N + c;
+      const t = tiles[idx]; if (!t) continue;
+      const du = P.u - (uc + dc + 0.5), dv = P.v - (ring + 0.5);
+      if (du * du + dv * dv < pr * pr + 0.32) {
+        tiles[idx] = 0; broken++;
+        burst(ring, c, PAL[t].v[0]);
+      }
+    }
+  }
+
+  if (darknessOn) computeLight();
+
+  // ---------- pass 1: flat tile-space buffer ----------
+  instCount = 0;
+  for (let ring = 0; ring < RINGS; ring++)
+    for (let c = 0; c < N; c++) {
+      const t = tiles[ring * N + c]; if (!t) continue;
+      const L = darknessOn ? lightAt(ring, c) : 255;
+      const f = darknessOn ? Math.max(L / 255, 0.24) : 1;
+      const rects = TILE_RECTS[t];
+      pushSprite(c + 0.5, ring + 0.5, 0.5, 0.5, rects[hash(ring, c) % rects.length], f, f, f, 1);
+      if (isOre(ring, c) && (!darknessOn || L > 45) && exposedToAir(ring, c)) {
+        const fo = Math.max(f, 0.5);
+        pushSprite(c + 0.5, ring + 0.5, 0.5, 0.5, ORE_RECT, fo, fo, fo, 1);
+      }
+    }
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.t += dt;
+    if (p.t > p.life) { parts.splice(i, 1); continue; }
+    p.u += p.vu * dt; p.v += p.vv * dt;
+    const a = 1 - p.t / p.life;
+    const pu = snapSpr(p.u), pv = snapSpr(p.v);
+    pushSprite(pu, pv, p.s, p.s, WHITE_RECT, p.r * a, p.g * a, p.b * a, a);
+    if (pu < 1) pushSprite(pu + N, pv, p.s, p.s, WHITE_RECT, p.r * a, p.g * a, p.b * a, a);
+    if (pu > N - 1) pushSprite(pu - N, pv, p.s, p.s, WHITE_RECT, p.r * a, p.g * a, p.b * a, a);
+  }
+  if (snapMode !== 3) {             // movement layer draws the player after the warp instead
+    const phw = snapMode ? 0.5 : 0.45;              // integer scale: 16 art texels -> 16 buffer texels
+    const su = snapSpr(P.u), sv = snapSpr(P.v);
+    pushSprite(su, sv, phw, phw, PLAYER_RECT, 1, 1, 1, 1);
+    if (su < 1) pushSprite(su + N, sv, phw, phw, PLAYER_RECT, 1, 1, 1, 1);
+    if (su > N - 1) pushSprite(su - N, sv, phw, phw, PLAYER_RECT, 1, 1, 1, 1);
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, bufFBO);
+  gl.viewport(0, 0, BW, BH);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(progSprite);
+  gl.uniform2f(gl.getUniformLocation(progSprite, "uBufTiles"), N, RINGS + SKY);
+  gl.uniform1i(gl.getUniformLocation(progSprite, "uAtlas"), 0);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, instVBO);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst.subarray(0, instCount * FLOATS));
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, instCount);
+  gl.bindVertexArray(null);
+  gl.disable(gl.BLEND);
+
+  if (!dbgDone) {
+    dbgDone = true;
+    const pxbuf = new Uint8Array(4);
+    gl.readPixels(60 * TILE_PX + 8, SKY * TILE_PX + 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxbuf);
+    console.log("DBG glErr=" + gl.getError() + " inst=" + instCount +
+      " texel(60,ring?)=" + Array.from(pxbuf).join(","));
+    gl.readPixels(60 * TILE_PX + 8, BH - 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxbuf);
+    console.log("DBG topRow=" + Array.from(pxbuf).join(","));
+  }
+
+  gl.bindTexture(gl.TEXTURE_2D, bufTex);
+  gl.generateMipmap(gl.TEXTURE_2D);
+
+  // ---------- camera: strict mode quantizes exactly like its target ----------
+  const cu = snapCam(P.u), cv = snapCam(P.v);
+  const rp = radAt(cv), th = cu * DTH;
+  const px = Math.cos(th) * rp, py = Math.sin(th) * rp;
+  const tilePx = Math.min(W, H) / 13.5;
+  const zSurf = tilePx / (DTH * R);
+  const zFit = 0.40 * Math.min(W, H) / R;
+  let zoom = (depthZoom ? tilePx / (DTH * rp) : zSurf) * wheel;
+  zoom = Math.max(zoom, zFit * 0.9);
+
+  // ---------- pass 2 (+3): warp to screen ----------
+  const vw = cvs.width, vh = cvs.height;
+  const screenAnchored = mode === 3;
+  let tw = vw, thh = vh, k = 1;
+  if (screenAnchored) {
+    k = PIXEL_K * DPR;
+    tw = Math.max(2, Math.round(vw / k)); thh = Math.max(2, Math.round(vh / k));
+    ensureLow(tw, thh);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, lowFBO);
+  } else {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  gl.viewport(0, 0, tw, thh);
+  gl.useProgram(progWarp);
+  gl.uniform2f(gl.getUniformLocation(progWarp, "uViewport"), tw, thh);
+  gl.uniform1f(gl.getUniformLocation(progWarp, "uZoom"), zoom * DPR / k);
+  gl.uniform1f(gl.getUniformLocation(progWarp, "uTh"), th);
+  gl.uniform1f(gl.getUniformLocation(progWarp, "uPlayerU"), cu);
+  gl.uniform1f(gl.getUniformLocation(progWarp, "uTime"), now);
+  gl.uniform2f(gl.getUniformLocation(progWarp, "uPlayerXY"), px, py);
+  gl.uniform1i(gl.getUniformLocation(progWarp, "uMode"), screenAnchored ? 1 : mode);
+  gl.uniform1i(gl.getUniformLocation(progWarp, "uBuf"), 0);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, bufTex);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  if (screenAnchored) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, vw, vh);
+    gl.useProgram(progBlit);
+    gl.uniform2f(gl.getUniformLocation(progBlit, "uOutRes"), vw, vh);
+    gl.uniform1i(gl.getUniformLocation(progBlit, "uTex"), 0);
+    gl.bindTexture(gl.TEXTURE_2D, lowTex);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // ---------- movement layer: entity transform is the warp's forward map ----------
+  if (snapMode === 3) {
+    const eu = P.u, ev = P.v;
+    const re = radAt(ev), the = eu * DTH;
+    const a = -Math.PI / 2 - th;
+    const dx = Math.cos(the) * re - px, dy = Math.sin(the) * re - py;
+    const zd = zoom * DPR;
+    const ex = vw / 2 + (Math.cos(a) * dx - Math.sin(a) * dy) * zd;
+    const ey = vh / 2 + (Math.sin(a) * dx + Math.cos(a) * dy) * zd;
+    const half = 0.5 * zd * DTH * re;               // one tile of art at the entity's depth
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(progEntity);
+    gl.uniform2f(gl.getUniformLocation(progEntity, "uViewport"), vw, vh);
+    gl.uniform2f(gl.getUniformLocation(progEntity, "uCenter"), Math.round(ex), Math.round(ey));
+    gl.uniform2f(gl.getUniformLocation(progEntity, "uHalf"), half, half);
+    gl.uniform1f(gl.getUniformLocation(progEntity, "uRot"), the - th);
+    gl.uniform4f(gl.getUniformLocation(progEntity, "uUVRect"),
+      PLAYER_RECT[0], PLAYER_RECT[1], PLAYER_RECT[2], PLAYER_RECT[3]);
+    gl.uniform1i(gl.getUniformLocation(progEntity, "uAtlas"), 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+    gl.bindVertexArray(vao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
+  }
+
+  const where = P.v < 0 ? `altitude ${(rp / R * 100 - 100).toFixed(0)}% above surface`
+    : `ring ${Math.floor(Math.min(RINGS, P.v))} / ${RINGS} · r = ${(rp / R * 100).toFixed(0)}%`;
+  stats.innerHTML = `<b>${MODES[mode][0]}</b><br>${where}<br>` +
+    `blocks broken: ${broken} · fps: ${fps.toFixed(0)}<br>` +
+    `buffer: ${BW}×${BH} · sprites: ${instCount}`;
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
