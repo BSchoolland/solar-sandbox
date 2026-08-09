@@ -4,8 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>solar-sandbox</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e1a; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #hud {
+      position: absolute; top: 12px; left: 14px; color: #dfe6ff;
+      font: 13px/1.5 monospace; white-space: pre; user-select: none;
+      background: rgba(11, 14, 26, .55); padding: 8px 12px; border-radius: 10px;
+    }
+  </style>
 </head>
 <body>
+  <canvas id="game"></canvas>
+  <div id="hud"></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
