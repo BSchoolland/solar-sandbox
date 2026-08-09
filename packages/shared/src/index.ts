@@ -2,6 +2,7 @@
 export * from "./blocks";
 export * from "./config";
 export * from "./input";
+export * from "./perf";
 export * from "./planet";
 export * from "./player";
 export * from "./protocol";
