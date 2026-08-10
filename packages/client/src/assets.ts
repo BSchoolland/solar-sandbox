@@ -1,4 +1,4 @@
-import { BLOCKS } from "@game/shared";
+import { BLOCK_SPRITE_GROUPS, ENTITY_SPRITES, isVariantOf } from "./atlasManifest";
 import atlasMeta from "./assets/atlas.json";
 import atlasUrl from "./assets/atlas.png";
 
@@ -32,11 +32,20 @@ export async function loadAtlas(): Promise<GameAtlas> {
     (r[1]! + r[3]! - INSET) / height,
   ];
 
+  // Variant numbers are identities, not an ordering — tilePass picks one by
+  // hash — so gaps are legal and deleting a variant never orphans a block.
+  // Sorted numerically so a tile keeps the same variant across loads.
   const blockVariants = new Map<number, UVRect[]>();
-  for (const block of BLOCKS) {
-    const variants: UVRect[] = [];
-    for (let i = 0; rects[`${block.name}.${i}`]; i++) variants.push(uv(rects[`${block.name}.${i}`]!));
-    if (variants.length > 0) blockVariants.set(block.id, variants);
+  for (const group of BLOCK_SPRITE_GROUPS) {
+    const index = (name: string) => Number(name.slice(group.name.length + 1));
+    const names = Object.keys(rects)
+      .filter((name) => isVariantOf(name, group.name))
+      .sort((a, b) => index(a) - index(b));
+    if (names.length === 0) throw new Error(`atlas has no ${group.name}.N sprites for block "${group.name}"`);
+    blockVariants.set(group.id, names.map((name) => uv(rects[name]!)));
+  }
+  for (const name of ENTITY_SPRITES) {
+    if (!rects[name]) throw new Error(`atlas is missing the "${name}" sprite`);
   }
 
   return {
