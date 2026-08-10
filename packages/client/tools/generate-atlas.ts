@@ -4,8 +4,8 @@
 // The game only ever loads the PNG + JSON pair — it never runs this script.
 // Hand-made art replaces the PNG through the same format; this whole file is
 // disposable placeholder tooling.
-import { deflateSync } from "node:zlib";
 import { DIRT, GRASS, mulberry32, STONE } from "@game/shared";
+import { encodePng } from "./png";
 
 const TILE = 16;
 const rnd = mulberry32(987654321);
@@ -170,60 +170,9 @@ for (const e of entries) {
   x += e.w;
 }
 
-// ---------- PNG encoding (no deps: node:zlib + CRC32 is all PNG needs) ----------
-const CRC_TABLE = new Uint32Array(256).map((_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c;
-});
-const crc32 = (bytes: Uint8Array): number => {
-  let c = 0xffffffff;
-  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-};
-
-const chunk = (type: string, data: Uint8Array): Uint8Array => {
-  const out = new Uint8Array(12 + data.length);
-  const dv = new DataView(out.buffer);
-  dv.setUint32(0, data.length);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-  return out;
-};
-
-function encodePng(s: Sheet): Uint8Array {
-  const ihdr = new Uint8Array(13);
-  const dv = new DataView(ihdr.buffer);
-  dv.setUint32(0, s.width);
-  dv.setUint32(4, s.height);
-  ihdr.set([8, 6, 0, 0, 0], 8); // 8-bit RGBA, no interlace
-
-  // raw scanlines, each prefixed with filter byte 0 (None)
-  const stride = s.width * 4;
-  const raw = new Uint8Array(s.height * (stride + 1));
-  for (let y = 0; y < s.height; y++) {
-    raw.set(s.data.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
-  }
-
-  const parts = [
-    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", new Uint8Array(deflateSync(raw))),
-    chunk("IEND", new Uint8Array(0)),
-  ];
-  const png = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
-  let o = 0;
-  for (const p of parts) {
-    png.set(p, o);
-    o += p.length;
-  }
-  return png;
-}
-
 // ---------- write ----------
 const outDir = `${import.meta.dir}/../src/assets`;
-await Bun.write(`${outDir}/atlas.png`, encodePng(sheet));
+await Bun.write(`${outDir}/atlas.png`, encodePng(sheet.width, sheet.height, sheet.data));
 await Bun.write(
   `${outDir}/atlas.json`,
   JSON.stringify({ tilePx: TILE, width, height, sprites }, null, 2) + "\n",

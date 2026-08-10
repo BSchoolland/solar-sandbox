@@ -3,3 +3,7 @@ dist/
 *.log
 .DS_Store
 .env
+
+# Atlas Studio scratch work — practice sprites and reference art are personal,
+# not game assets. Drop the ignore if you want to keep a record of progress.
+packages/client/tools/studio/practice/

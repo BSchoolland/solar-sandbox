@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atlas Studio — solar-sandbox</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header id="topbar">
+      <h1>ATLAS<span>·</span>STUDIO</h1>
+      <nav id="mode-tabs">
+        <button class="mode-tab" data-mode="atlas" title="the game's real sprite sheet">atlas</button>
+        <button class="mode-tab" data-mode="practice" title="scratch workspace — never reaches the game">practice</button>
+      </nav>
+      <div id="sprite-title"></div>
+      <div id="topbar-right">
+        <span id="save-status"></span>
+        <button id="reload-btn" title="Discard unsaved changes and reload from disk">reload</button>
+        <button id="save-btn" title="Write atlas.png + atlas.json (Ctrl+S)">save</button>
+      </div>
+    </header>
+
+    <aside id="sidebar">
+      <div class="panel-label">sprites</div>
+      <div id="sprite-list"></div>
+      <button id="new-sprite-btn">+ new sprite</button>
+    </aside>
+
+    <main id="workspace">
+      <canvas id="editor-canvas"></canvas>
+    </main>
+
+    <aside id="rightbar">
+      <section>
+        <div class="panel-label">tools</div>
+        <div id="toolbar"></div>
+      </section>
+      <section>
+        <div class="panel-label">color</div>
+        <div id="color-panel"></div>
+      </section>
+      <section>
+        <div class="panel-label">palette</div>
+        <div id="palette-panel"></div>
+        <div id="swatch-shelf"></div>
+      </section>
+      <section id="practice-section">
+        <div class="panel-label">reference</div>
+        <div id="practice-panel"></div>
+      </section>
+      <section id="preview-section">
+        <div class="panel-label">preview</div>
+        <div id="preview-panel"></div>
+      </section>
+      <section>
+        <div class="panel-label">sprite</div>
+        <div id="sprite-ops"></div>
+      </section>
+    </aside>
+
+    <footer id="statusbar">
+      <span id="coords"></span>
+      <span id="zoom-level"></span>
+      <span class="hints">
+        b pencil · e eraser · g fill · i pick · alt pick · rmb erase · shift line · m mirror · v value · tab compare ·
+        space pan · ctrl+z undo · ctrl+c/v sprite
+      </span>
+    </footer>
+
+    <dialog id="sprite-dialog">
+      <form method="dialog" id="sprite-form">
+        <div class="panel-label" id="sprite-dialog-title">new sprite</div>
+        <label>name <input name="name" required pattern="[\w.-]+" autocomplete="off" spellcheck="false" /></label>
+        <label class="size-field">size
+          <input name="w" type="number" min="1" max="256" value="16" /> ×
+          <input name="h" type="number" min="1" max="256" value="16" />
+        </label>
+        <div class="dialog-buttons">
+          <button value="cancel" formnovalidate>cancel</button>
+          <button value="ok" id="sprite-dialog-ok">create</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

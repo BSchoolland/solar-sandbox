@@ -1,0 +1,626 @@
+/* Atlas Studio — mission-console aesthetic: dark, sharp 1px borders, amber
+   accents borrowed from the astronaut suit. Chrome is atmospheric; the work
+   area stays visually silent so pixels can be judged. */
+
+:root {
+  --bg: #0a0d13;
+  --panel: #10141d;
+  --panel-2: #151a26;
+  --line: #232b3d;
+  --line-bright: #2f3a55;
+  --text: #c9d2e4;
+  --dim: #67718c;
+  --accent: #ffcf5c;
+  --accent-ink: #1a1405;
+  --danger: #ff6b5c;
+  --ok: #6bc86b;
+  --font-ui: "IBM Plex Mono", monospace;
+  --font-display: "Silkscreen", monospace;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  display: grid;
+  grid-template-areas:
+    "topbar topbar topbar"
+    "sidebar workspace rightbar"
+    "statusbar statusbar statusbar";
+  grid-template-rows: 44px 1fr 26px;
+  grid-template-columns: 216px 1fr 264px;
+}
+
+/* ---------- top bar ---------- */
+
+#topbar {
+  grid-area: topbar;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background:
+    linear-gradient(to bottom, rgba(255, 207, 92, 0.04), transparent),
+    var(--panel);
+}
+
+#topbar h1 {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--accent);
+  text-shadow: 0 0 12px rgba(255, 207, 92, 0.35);
+  white-space: nowrap;
+}
+
+#topbar h1 span {
+  color: var(--dim);
+}
+
+#mode-tabs {
+  display: flex;
+  border: 1px solid var(--line);
+}
+
+.mode-tab {
+  border: none;
+  border-right: 1px solid var(--line);
+  padding: 5px 14px;
+  color: var(--dim);
+  background: none;
+}
+
+.mode-tab:last-child {
+  border-right: none;
+}
+
+.mode-tab.active {
+  background: var(--panel-2);
+  color: var(--accent);
+}
+
+/* practice work can never reach the game — the chrome says so at a glance */
+body[data-mode="practice"] #workspace {
+  background:
+    repeating-linear-gradient(
+      135deg,
+      rgba(107, 200, 107, 0.03) 0 12px,
+      transparent 12px 24px
+    ),
+    var(--bg);
+}
+
+body[data-mode="practice"] .mode-tab.active {
+  color: var(--ok);
+}
+
+#sprite-title {
+  color: var(--dim);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#save-status {
+  color: var(--accent);
+  font-size: 12px;
+}
+#save-status.ok {
+  color: var(--ok);
+}
+#save-status.error {
+  color: var(--danger);
+}
+
+/* ---------- generic controls ---------- */
+
+button {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--line-bright);
+  background: #1a2131;
+}
+
+button.danger:hover,
+button.armed {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+#save-btn {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+#save-btn:hover {
+  background: #ffdb85;
+}
+
+input[type="text"],
+input[type="number"] {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 5px 7px;
+  outline: none;
+}
+
+input[type="text"]:focus,
+input[type="number"]:focus {
+  border-color: var(--accent);
+}
+
+.panel-label {
+  font-family: var(--font-display);
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--dim);
+  padding: 10px 12px 6px;
+}
+
+.sub-label {
+  font-size: 10px;
+  color: var(--dim);
+  padding: 6px 0 4px;
+}
+
+/* ---------- sidebar ---------- */
+
+#sidebar {
+  grid-area: sidebar;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#sprite-list {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 8px;
+}
+
+.group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-display);
+  font-size: 9px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--accent);
+  padding: 10px 12px 3px;
+}
+
+.group-header button {
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 16px;
+  border: none;
+  background: none;
+  color: var(--dim);
+}
+
+.group-header button:hover {
+  color: var(--accent);
+}
+
+.sprite-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 12px;
+  background: none;
+  border: none;
+  border-left: 2px solid transparent;
+  text-align: left;
+  color: var(--text);
+}
+
+.sprite-row:hover {
+  background: var(--panel-2);
+}
+
+.sprite-row.selected {
+  background: var(--panel-2);
+  border-left-color: var(--accent);
+}
+
+.sprite-row .thumb {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background:
+    conic-gradient(#1c2231 90deg, #141927 90deg 180deg, #1c2231 180deg 270deg, #141927 270deg) 0 0 / 8px 8px;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.sprite-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sprite-row.missing {
+  color: var(--danger);
+  font-size: 11px;
+  font-style: italic;
+  padding-left: 14px;
+  cursor: default;
+}
+
+.sprite-row .dims {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 10px;
+}
+
+#new-sprite-btn {
+  margin: 8px 12px 12px;
+}
+
+/* ---------- workspace ---------- */
+
+#workspace {
+  grid-area: workspace;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 30% 20%, rgba(255, 207, 92, 0.02), transparent 60%),
+    var(--bg);
+}
+
+#editor-canvas {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+/* ---------- right bar ---------- */
+
+#rightbar {
+  grid-area: rightbar;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+#rightbar section {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+
+#toolbar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 0 12px;
+}
+
+.tool-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.tool-btn kbd {
+  font-family: var(--font-ui);
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.tool-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.tool-btn.active kbd {
+  color: var(--accent-ink);
+  opacity: 0.6;
+}
+
+#color-panel {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  grid-template-rows: auto auto;
+  gap: 6px;
+  padding: 0 12px;
+  align-items: center;
+}
+
+.current-swatch {
+  grid-row: 1 / 3;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line-bright);
+}
+
+.checker-bg {
+  background:
+    conic-gradient(#1c2231 90deg, #141927 90deg 180deg, #1c2231 180deg 270deg, #141927 270deg) 0 0 / 8px 8px;
+}
+
+.current-swatch div,
+.swatch div {
+  width: 100%;
+  height: 100%;
+}
+
+#color-panel input[type="color"] {
+  width: 100%;
+  height: 26px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  padding: 2px;
+  cursor: pointer;
+}
+
+.hex-field {
+  width: 100%;
+}
+
+.alpha-row {
+  grid-column: 1 / 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.alpha-row input {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.alpha-row span {
+  width: 3ch;
+  text-align: right;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+#palette-panel,
+#swatch-shelf,
+#practice-panel {
+  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#swatch-shelf {
+  padding-top: 6px;
+}
+
+.palette-select {
+  width: 100%;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  padding: 5px 6px;
+}
+
+.palette-controls,
+.practice-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.palette-controls button,
+.practice-buttons button {
+  flex: 1;
+}
+
+.lock-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.lock-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.off-readout.warn {
+  color: var(--danger);
+}
+
+input:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+}
+
+.swatch {
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.swatch:hover {
+  border-color: var(--accent);
+}
+
+.add-swatch {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1;
+  background: var(--panel-2);
+}
+
+#preview-panel {
+  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+
+.preview-canvas {
+  image-rendering: pixelated;
+  border: 1px solid var(--line);
+  max-width: 100%;
+}
+
+.preview-controls {
+  display: flex;
+  gap: 4px;
+  align-self: stretch;
+}
+
+.preview-controls button {
+  flex: 1;
+}
+
+#sprite-ops {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 0 12px;
+}
+
+/* ---------- status bar ---------- */
+
+#statusbar {
+  grid-area: statusbar;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--dim);
+}
+
+#coords {
+  min-width: 7ch;
+  color: var(--text);
+}
+
+.hints {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- dialog ---------- */
+
+dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-bright);
+  padding: 4px 16px 16px;
+  min-width: 280px;
+}
+
+dialog::backdrop {
+  background: rgba(4, 6, 10, 0.7);
+}
+
+dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+dialog .panel-label {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+dialog label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+dialog label input[name="name"] {
+  flex: 1;
+}
+
+dialog input[type="number"] {
+  width: 56px;
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+#sprite-dialog-ok {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+/* ---------- scrollbars ---------- */
+
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--line-bright);
+}

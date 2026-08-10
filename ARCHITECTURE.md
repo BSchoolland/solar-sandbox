@@ -212,10 +212,16 @@ implementation for all of this.
   locked content lives in the buffer; movers live here.
 - **Art pipeline**: all visuals come from a sprite atlas. Hand-made pixel art
   (Ben's, deliberately — the human fingerprint on the project), 16px tiles.
-  Placeholder generated art until then. Later: an in-game pixel editor as a
-  client debug panel — it is the only tool that can preview art under the
-  warp, in-world, live. Build it only after the game exists; tooling is where
-  hobby projects die.
+  The atlas is a plain PNG + JSON pair; the game only ever loads that pair,
+  so any tool can produce it. The current tool is Atlas Studio
+  (`packages/client/tools/studio`, `bun run studio`): a browser pixel editor
+  backed by a Bun server that owns `atlas.{png,json}` — saving repacks the
+  sheet, and the game's Vite dev server hot-reloads it, so art lands in-game
+  seconds after a save. PNG encode/decode is server-side (`tools/png.ts`)
+  because canvas roundtrips corrupt semi-transparent pixels (premultiplied
+  alpha). Later still: an in-game pixel editor as a client debug panel — the
+  only tool that can preview art under the warp, in-world, live. Build it
+  only after the game exists; tooling is where hobby projects die.
 
 ## Blocks, items, enemies: classes for behavior, data for state
 
