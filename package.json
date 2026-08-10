@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit -p packages/shared && tsc --noEmit -p packages/server && tsc --noEmit -p packages/client && tsc --noEmit -p packages/client/tools",
     "studio": "cd packages/client && bun run studio",
     "server": "bun run packages/server/src/index.ts",
+    "bots": "bun run packages/server/tools/bots.ts",
     "client": "cd packages/client && bun run dev",
     "test": "bun test",
     "bench": "bun run packages/shared/bench/sim.ts"
