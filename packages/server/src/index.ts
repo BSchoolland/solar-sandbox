@@ -1,45 +1,31 @@
-import {
-  DEFAULT_PLANET,
-  generatePlanet,
-  hashWorld,
-  runSystems,
-  TICK_HZ,
-  type System,
-} from "@game/shared";
-import { MessageLog } from "./messageLog";
+import { DEFAULT_PLANET, hashWorld } from "@game/shared";
+import { createGameServer } from "./server";
 
-// Authoritative fixed-timestep loop. No clients or gameplay systems yet —
-// this proves the loop, the determinism hash, and the message log shape.
+// --columns= --rows= --seed= override the planet: the perf-testing knob that
+// used to be the client's ?columns= URL param, now server-owned like the world.
+const arg = (name: string, fallback: number): number => {
+  const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
+  if (!hit) return fallback;
+  const value = Number(hit.slice(name.length + 3));
+  if (!Number.isFinite(value)) throw new Error(`bad --${name}: ${hit}`);
+  return value;
+};
 
-const world = generatePlanet(DEFAULT_PLANET);
-const log = new MessageLog();
-const systems: System[] = [];
+const game = createGameServer({
+  seed: arg("seed", DEFAULT_PLANET.seed),
+  columns: arg("columns", DEFAULT_PLANET.columns),
+  rows: arg("rows", DEFAULT_PLANET.rows),
+});
 
+const { config } = game.world;
 console.log(
-  `planet: seed ${world.config.seed}, ${world.config.columns}×${world.config.rows} tiles, ` +
-    `gen hash ${hashWorld(world).toString(16)}`,
+  `ws://localhost:${game.port} · planet seed ${config.seed}, ${config.columns}×${config.rows} tiles · ` +
+    `gen hash ${hashWorld(game.world).toString(16)}`,
 );
 
-function step(): void {
-  world.tick++;
-  runSystems(systems, world.tick);
-  if (world.tick % (TICK_HZ * 5) === 0) {
-    console.log(
-      `tick ${world.tick} · hash ${hashWorld(world).toString(16)} · ${log.entries.length} messages logged`,
-    );
-  }
-}
-
-const msPerTick = 1000 / TICK_HZ;
-let last = performance.now();
-let acc = 0;
-
 setInterval(() => {
-  const now = performance.now();
-  acc += now - last;
-  last = now;
-  while (acc >= msPerTick) {
-    acc -= msPerTick;
-    step();
-  }
-}, msPerTick / 2);
+  console.log(
+    `tick ${game.world.tick} · hash ${hashWorld(game.world).toString(16)} · ` +
+      `${game.clientCount()} online · ${game.log.entries.length} messages logged`,
+  );
+}, 5000);

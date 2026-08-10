@@ -166,7 +166,7 @@ everything, always — measured at effectively zero cost.
   the internet the crack animation masks it. Revisit only after real latency
   is felt and hated.
 - **Rates** (defaults, all configurable, tuned by play): server ticks at base
-  rate; entity snapshots ~20Hz; client inputs ~20Hz. Tile changes are
+  rate; entity snapshots ~20Hz; client state reports ~20Hz. Tile changes are
   reliable events, not snapshots. Remote entities render ~100ms in the past,
   interpolated between snapshots — that is the entire lag-hiding story.
 - **Interest management**: none at first (broadcast everything); chunk
@@ -262,6 +262,6 @@ Each step playable:
 2. Shared sim: tile world, gravity/collision player controller — done
 3. Real WS server: welcome carries the world snapshot, clients report player
    state, server relays and owns all tile changes — two browser windows
-   seeing each other move and mine
+   seeing each other move and mine — done
 4. Mining/placing: block HP, drops, hotbar, all server-authoritative
 5. Movement/mining feel polish (open-ended, by design)

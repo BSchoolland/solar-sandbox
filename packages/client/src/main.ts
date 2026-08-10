@@ -1,10 +1,10 @@
 import {
   createPlayer,
-  DEFAULT_PLANET,
-  generatePlanet,
+  MINE_REACH,
   perf,
   PLAYER,
-  setTile,
+  SERVER_PORT,
+  STATE_SEND_HZ,
   stepPlayer,
   TICK_HZ,
   tileAt,
@@ -12,25 +12,29 @@ import {
 } from "@game/shared";
 import { loadAtlas } from "./assets";
 import { createInput } from "./input";
-import { createRenderer, MAX_ZOOM, MIN_ZOOM } from "./render/renderer";
+import { connect, sampleRemote } from "./net";
+import { createRenderer, MAX_ZOOM, MIN_ZOOM, type EntityDraw } from "./render/renderer";
 
-// Local-only for now: the sim runs in-page at TICK_HZ and rendering
-// interpolates between the last two ticks. The server arrives at
-// build-order step 3; stepPlayer is already the code that ships.
-//TODO: figure out real system, not this hardcoded temp logic
+// One client of the authoritative server (packages/server). The local sim
+// steps only our own player — the client owns its own movement and reports
+// it. The world is a mirror the server mutates; remote players are
+// interpolated ghosts.
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const hud = document.getElementById("hud")!;
 
-// ?columns=&rows= override the planet size — perf stress-testing knob
 const params = new URLSearchParams(location.search);
-const world = generatePlanet({
-  ...DEFAULT_PLANET,
-  columns: Number(params.get("columns") ?? DEFAULT_PLANET.columns),
-  rows: Number(params.get("rows") ?? DEFAULT_PLANET.rows),
-});
+const net = await connect(
+  `ws://${location.hostname}:${SERVER_PORT}`,
+  params.get("name") ?? "anon",
+);
+const world = net.world;
 const player = createPlayer(world, Number(params.get("u") ?? 60.5));
 const input = createInput(canvas);
 const renderer = createRenderer(canvas, world, await loadAtlas());
+
+setInterval(() => {
+  if (net.connected) net.sendState(player);
+}, 1000 / STATE_SEND_HZ);
 
 let zoom = 1;
 addEventListener(
@@ -64,7 +68,6 @@ function frame(now: number): void {
     acc -= msPerTick;
     prevU = player.u;
     prevV = player.v;
-    world.tick++;
     stepPlayer(world, player, input.sample());
   }
   perf.end("sim");
@@ -78,20 +81,28 @@ function frame(now: number): void {
   const spriteH = PLAYER.height + 0.1;
   const spriteW = spriteH * (16 / 24);
 
-  const entities = [
-    {
-      u,
-      v: v - 0.05,
+  const entities: EntityDraw[] = [];
+  for (const r of net.remotes.values()) {
+    const pose = sampleRemote(r, now, N);
+    if (!pose) continue; // joined but hasn't reported yet
+    entities.push({
+      u: pose.u,
+      v: pose.v - 0.05,
       widthTiles: spriteW,
       heightTiles: spriteH,
       sprite: renderer.playerSprite,
-      flipX: player.facing < 0,
-    },
-  ];
+      flipX: pose.facing < 0,
+    });
+  }
+  entities.push({
+    u,
+    v: v - 0.05,
+    widthTiles: spriteW,
+    heightTiles: spriteH,
+    sprite: renderer.playerSprite,
+    flipX: player.facing < 0,
+  });
 
-  // TEMPORARY mining: client-side instant break at the cursor, reach-limited.
-  // Real mining is server-authoritative with block HP and comes with step 5.
-  const REACH = 3.5;
   const pt = input.pointer();
   const aim = renderer.screenToWorld(cam, pt.x, pt.y);
   const tu = Math.floor(aim.u);
@@ -99,7 +110,7 @@ function frame(now: number): void {
   if (tv >= 0 && tv < world.config.rows && tileAt(world, tu, tv) !== 0) {
     const du = wrapDelta(player.u, tu + 0.5, N);
     const dv = tv + 0.5 - player.v;
-    if (Math.hypot(du, dv) <= REACH) {
+    if (Math.hypot(du, dv) <= MINE_REACH) {
       entities.push({
         u: tu + 0.5,
         v: tv + 0.5,
@@ -109,7 +120,7 @@ function frame(now: number): void {
         flipX: false,
       });
       if (input.sample().use && now - lastMine > 150) {
-        setTile(world, tu, tv, 0); // bumps world.rev; the renderer notices on its own
+        net.mine(tu, tv); // echo-only: the tile clears when the server's event returns
         lastMine = now;
       }
     }
@@ -120,11 +131,14 @@ function frame(now: number): void {
   frameCount++;
   if (frameCount === dumpAfter) console.log(`PERFDUMP ${JSON.stringify(perfReport())}`);
 
+  const others = net.remotes.size;
+  const warn =
+    (net.connected ? "" : "  ⚠ DISCONNECTED") + (net.desynced ? "  ⚠ WORLD DESYNC" : "");
   hud.textContent =
     `u ${player.u.toFixed(2)}  v ${player.v.toFixed(2)}  ` +
     `vu ${player.vu.toFixed(1)}  vv ${player.vv.toFixed(1)}  ` +
     `${player.hanging ? "hanging" : player.grounded ? "grounded" : "air"}  fps ${fps.toFixed(0)}\n` +
-    `walk ${PLAYER.walkSpeed} t/s · jump ${PLAYER.jumpVelocity} · gravity ${PLAYER.gravity}\n` +
+    `tick ${world.tick} · ${others} other${others === 1 ? "" : "s"} online${warn}\n` +
     `${perf.summary()}\n${renderer.gpu.summary()}`;
 
   requestAnimationFrame(frame);

@@ -2,10 +2,14 @@
 // per second and converted with perTick, so changing TICK_HZ never changes feel.
 export const TICK_HZ = 60;
 export const SNAPSHOT_HZ = 20;
-export const INPUT_SEND_HZ = 20;
+export const STATE_SEND_HZ = 20;
 export const INTERPOLATION_DELAY_MS = 100;
 
 export const perTick = (perSecond: number): number => perSecond / TICK_HZ;
+
+// How far (tiles, player center to tile center) mining reaches. The client
+// uses it to aim, the server to validate.
+export const MINE_REACH = 3.5;
 
 // Player movement. Distances in tiles, times in seconds — the sim converts.
 // Every one of these is a feel knob; tune by playing, not by faith.
