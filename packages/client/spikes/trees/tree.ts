@@ -1,5 +1,5 @@
-import { GrowthEngine, type RandomSource } from "./growth";
-import { TREE_DEFINITION } from "./treeRules";
+import { GrowthEngine, type OccupancyCheck, type RandomSource } from "./growth";
+import { leafEnergyPerTick, rootEnergyPerTick, TREE_DEFINITION } from "./treeRules";
 
 export interface TreePosition {
   x: number;
@@ -29,7 +29,15 @@ export interface LeafBlock extends TreePosition {
   growthStage: number;
 }
 
-export type TreeBlock = SeedBlock | WoodBlock | BranchBlock | LeafBlock;
+export interface RootBlock extends TreePosition {
+  kind: "root";
+  thickness: number;
+  parent: TreePosition;
+  direction: TreePosition;
+  depth: number;
+}
+
+export type TreeBlock = SeedBlock | WoodBlock | BranchBlock | LeafBlock | RootBlock;
 export type StructuralBlock = WoodBlock | BranchBlock;
 
 export interface TreeGrowthConfig {
@@ -38,10 +46,18 @@ export interface TreeGrowthConfig {
   maxBranchGrowthStage: number;
   maxBranchDepth: number;
   minimumBranchSeparation: number;
+  minimumCanopyHeight: number;
   woodStrength: number;
   branchStrength: number;
   weightlessBranches: number;
   leafSupportStageDifference: number;
+  maxRootGrowthStage: number;
+  maxRootDepth: number;
+  minimumRootBranchDepth: number;
+  rootStrength: number;
+  rootEnergyPerThickness: number;
+  // 1 always takes a best-gain action, 0 always rolls the rule weights.
+  strategicBias: number;
 }
 
 export interface TreeRuleConfig extends TreeGrowthConfig {
@@ -75,6 +91,7 @@ export class Tree extends GrowthEngine<TreeRuleConfig, TreeBlock> {
       "minimumBranchSeparation",
       options.growth.minimumBranchSeparation,
     );
+    requireNonNegativeInteger("minimumCanopyHeight", options.growth.minimumCanopyHeight);
     requirePositive("woodStrength", options.growth.woodStrength);
     requirePositive("branchStrength", options.growth.branchStrength);
     if (options.growth.branchStrength >= options.growth.woodStrength) {
@@ -85,6 +102,15 @@ export class Tree extends GrowthEngine<TreeRuleConfig, TreeBlock> {
       "leafSupportStageDifference",
       options.growth.leafSupportStageDifference,
     );
+    requirePositiveInteger("maxRootGrowthStage", options.growth.maxRootGrowthStage);
+    requirePositiveInteger("maxRootDepth", options.growth.maxRootDepth);
+    requireNonNegativeInteger(
+      "minimumRootBranchDepth",
+      options.growth.minimumRootBranchDepth,
+    );
+    requirePositive("rootStrength", options.growth.rootStrength);
+    requirePositive("rootEnergyPerThickness", options.growth.rootEnergyPerThickness);
+    requireFraction("strategicBias", options.growth.strategicBias);
 
     const growth = Object.freeze({ ...options.growth });
     const rules = Object.freeze({
@@ -117,8 +143,16 @@ export class Tree extends GrowthEngine<TreeRuleConfig, TreeBlock> {
     return TREE_DEFINITION.growthChance(this.energy);
   }
 
+  get leafEnergyPerTick(): number {
+    return leafEnergyPerTick(this.blocks);
+  }
+
+  get rootEnergyPerTick(): number {
+    return rootEnergyPerTick(this.blocks, this.growth.rootEnergyPerThickness);
+  }
+
   override takeTurn(
-    canOccupy: (x: number, y: number) => boolean,
+    canOccupy: OccupancyCheck,
     random: RandomSource = Math.random,
   ): number {
     return super.takeTurn(canOccupy, random);
@@ -142,6 +176,12 @@ function requireNonNegativeInteger(name: string, value: number): void {
 function requirePositive(name: string, value: number): void {
   if (!Number.isFinite(value) || value <= 0) {
     throw new Error(`${name} must be a finite positive number`);
+  }
+}
+
+function requireFraction(name: string, value: number): void {
+  if (!Number.isFinite(value) || value < 0 || value > 1) {
+    throw new Error(`${name} must be between zero and one`);
   }
 }
 

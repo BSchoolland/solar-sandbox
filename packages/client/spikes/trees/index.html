@@ -119,10 +119,17 @@
     <label>branch max <input id="max-branch-stage" type="number" min="1" step="1" value="4"></label>
     <label>branch depth <input id="max-branch-depth" type="number" min="0" step="1" value="2"></label>
     <label>branch spacing <input id="branch-separation" type="number" min="0" step="1" value="3"></label>
+    <label>canopy min height <input id="minimum-canopy-height" type="number" min="0" step="1" value="1"></label>
     <label>trunk strength <input id="wood-strength" type="number" min="0.01" step="0.25" value="4"></label>
     <label>branch strength <input id="branch-strength" type="number" min="0.01" step="0.25" value="2"></label>
     <label>weightless branch ≤ <input id="weightless-branches" type="number" min="0" step="1" value="1"></label>
     <label>leaf gap <input id="leaf-stage-gap" type="number" min="0" step="1" value="3"></label>
+    <label>root max <input id="max-root-stage" type="number" min="1" step="1" value="6"></label>
+    <label>root depth <input id="max-root-depth" type="number" min="1" step="1" value="2"></label>
+    <label>root branch min depth <input id="minimum-root-branch-depth" type="number" min="0" step="1" value="2"></label>
+    <label>root strength <input id="root-strength" type="number" min="0.01" step="0.25" value="5"></label>
+    <label>root rate <input id="root-rate" type="number" min="0.05" step="0.05" value="1"></label>
+    <label>strategy % <input id="strategic-bias" type="number" min="0" max="100" step="5" value="60"></label>
     <button id="one-step" type="button">Run 1 tick</button>
     <button id="next-turn" type="button">Run 10 ticks</button>
     <button id="auto-step" type="button" aria-pressed="false">Auto: 0.5s</button>

@@ -9,7 +9,8 @@
     "gen-atlas": "bun run tools/generate-atlas.ts",
     "studio": "bun run tools/studio/serve.ts",
     "trees": "vite --open /spikes/trees/",
-    "lighting-visualizer": "vite --open /spikes/lighting-visualizer/"
+    "lighting-visualizer": "vite --open /spikes/lighting-visualizer/",
+    "tree-sprites": "bun run tools/tree-sprites.ts"
   },
   "dependencies": {
     "@game/shared": "workspace:*"
