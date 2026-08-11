@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Light Propagation Field Manual</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="page-grain" aria-hidden="true"></div>
+
+    <header class="masthead">
+      <div>
+        <p class="eyebrow">Solar Sandbox · Rendering notebook 02</p>
+        <h1>Watch light<br /><em>find its way.</em></h1>
+      </div>
+      <p class="lede">
+        A slowed-down, tile-by-tile view of the production lighting model—from
+        raw sources through flood propagation, banding, and ordered dithering.
+      </p>
+    </header>
+
+    <main class="layout">
+      <section class="workbench" aria-label="Lighting simulation">
+        <nav id="pipeline" class="pipeline" aria-label="Lighting pipeline"></nav>
+
+        <div class="canvas-frame">
+          <div class="canvas-labels" aria-hidden="true">
+            <span>CAMERA LIGHTMAP · 26 × 16 CELLS</span>
+            <span id="view-label">WORLD RESULT</span>
+          </div>
+          <canvas id="visualizer" aria-label="Animated tile lighting visualization"></canvas>
+          <div class="canvas-corner corner-top-left" aria-hidden="true"></div>
+          <div class="canvas-corner corner-top-right" aria-hidden="true"></div>
+          <div class="canvas-corner corner-bottom-left" aria-hidden="true"></div>
+          <div class="canvas-corner corner-bottom-right" aria-hidden="true"></div>
+        </div>
+
+        <div class="transport">
+          <button id="restart-button" class="button button-quiet" type="button">↺ Restart</button>
+          <button id="play-button" class="button button-primary" type="button">Pause</button>
+          <button id="step-button" class="button" type="button">Step one cell</button>
+          <button id="skip-button" class="button" type="button">Finish this stage</button>
+          <label class="speed-control">
+            <span>Playback</span>
+            <input id="speed-input" type="range" min="0" max="5" step="1" value="2" />
+            <strong id="speed-value">128 cells/s</strong>
+          </label>
+        </div>
+
+        <div class="progress-track" aria-hidden="true">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+      </section>
+
+      <aside class="notebook" aria-label="Lighting explanation and controls">
+        <section class="notebook-section current-operation">
+          <p class="section-number">CURRENT OPERATION</p>
+          <h2 id="operation-title">Preparing sources</h2>
+          <p id="operation-explanation" class="operation-explanation"></p>
+          <code id="operation-formula" class="formula">sky access = 1.00</code>
+
+          <div class="channel-readout">
+            <div><span>R</span><i><b id="red-bar"></b></i><output id="red-value">0.00</output></div>
+            <div><span>G</span><i><b id="green-bar"></b></i><output id="green-value">0.00</output></div>
+            <div><span>B</span><i><b id="blue-bar"></b></i><output id="blue-value">0.00</output></div>
+            <div class="alpha-channel"><span>A</span><i><b id="alpha-bar"></b></i><output id="alpha-value">0.00</output></div>
+          </div>
+
+          <p id="cell-address" class="cell-address">Move over a cell to inspect it.</p>
+          <pre id="cell-values" class="cell-values"></pre>
+        </section>
+
+        <section class="notebook-section">
+          <p class="section-number">VIEW THROUGH A LENS</p>
+          <div id="view-buttons" class="segmented-controls">
+            <button class="selected" type="button" data-view="world">World</button>
+            <button type="button" data-view="sky">Sky A</button>
+            <button type="button" data-view="local">Local RGB</button>
+            <button type="button" data-view="light">Light only</button>
+          </div>
+          <p id="view-explanation" class="small-copy"></p>
+        </section>
+
+        <section class="notebook-section edit-section">
+          <p class="section-number">EDIT THE EXPERIMENT</p>
+          <div id="tool-buttons" class="tool-buttons">
+            <button class="selected" type="button" data-tool="carve"><span>◇</span> Carve air</button>
+            <button type="button" data-tool="rock"><span>◆</span> Add rock</button>
+            <button type="button" data-tool="torch"><span>✦</span> Move torch</button>
+          </div>
+          <label class="sun-control">
+            <span>Sun elevation</span>
+            <input id="sun-input" type="range" min="-1" max="1" step="0.01" value="0.38" />
+            <output id="sun-value">+0.38</output>
+          </label>
+          <p class="small-copy">Editing restarts the pipeline so you can watch the new result propagate.</p>
+        </section>
+
+        <section class="notebook-section bayer-section">
+          <div>
+            <p class="section-number">THE 4 × 4 DITHER STAMP</p>
+            <p class="small-copy">Every screen pixel consults one repeating threshold. Low-numbered squares enter the brighter band first.</p>
+          </div>
+          <div id="bayer-grid" class="bayer-grid" aria-label="Bayer threshold matrix"></div>
+        </section>
+
+        <section class="notebook-section counters">
+          <div><span>Operations</span><strong id="operation-count">0 / 0</strong></div>
+          <div><span>Values changed</span><strong id="change-count">0</strong></div>
+          <div><span>Pass</span><strong id="stage-count">01 / 07</strong></div>
+        </section>
+      </aside>
+    </main>
+
+    <footer>
+      <p><strong>Why four sweeps?</strong> Left→right carries light across rows. Right→left catches the other side. Down and up do the same for columns. Two rounds let those paths turn corners.</p>
+      <p class="key"><span class="key-neighbor"></span> neighbor supplying light <span class="key-destination"></span> destination being reconsidered</p>
+    </footer>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
