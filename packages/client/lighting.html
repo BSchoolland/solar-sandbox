@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>lighting lab</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e1a; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #hud {
+      position: absolute; top: 12px; left: 14px; color: #dfe6ff;
+      font: 13px/1.5 monospace; white-space: pre; user-select: none;
+      background: rgba(11, 14, 26, .55); padding: 8px 12px; border-radius: 10px;
+    }
+    #panel {
+      position: absolute; top: 0; right: 0; bottom: 0; width: 290px;
+      overflow-y: auto; background: rgba(11, 14, 26, .85); color: #dfe6ff;
+      font: 12px/1.7 monospace; padding: 10px 14px; box-sizing: border-box;
+    }
+    #panel h3 {
+      margin: 12px 0 4px; font-size: 11px; color: #8fa1d8;
+      text-transform: uppercase; letter-spacing: .08em;
+    }
+    #panel .row { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+    #panel .row > span:first-child { flex: 0 0 122px; }
+    #panel input[type=range] { flex: 1; min-width: 0; }
+    #panel .val { flex: 0 0 36px; text-align: right; color: #9fb3ff; }
+    #panel select {
+      width: 100%; background: #141a30; color: #dfe6ff;
+      border: 1px solid #33406b; font: inherit; padding: 2px 4px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="hud"></div>
+  <div id="panel"></div>
+  <script type="module" src="/spikes/lighting/main.ts"></script>
+</body>
+</html>

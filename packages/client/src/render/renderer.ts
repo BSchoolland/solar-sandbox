@@ -4,6 +4,7 @@ import { createCameraWindow } from "./cameraWindow";
 import { createEntityPass, type EntityDraw } from "./entityPass";
 import { createAtlasTexture } from "./glx";
 import { createGpuTimers } from "./gpuTimers";
+import { createLightmap, sunPhiAt, type LightSource } from "./lighting";
 import { createProjection, type Camera } from "./projection";
 import { createTilePass } from "./tilePass";
 import { createWarpPass } from "./warpPass";
@@ -34,6 +35,18 @@ export function createRenderer(canvas: HTMLCanvasElement, world: WorldState, atl
   const entities = createEntityPass(gl, proj, canvas, atlasTex);
   const gpu = createGpuTimers(gl);
 
+  const lightmap = createLightmap(world, win.WC, win.WR);
+  const lightTex = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, lightTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, win.WC, win.WR, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  // No light sources exist yet — torches arrive with items (build order 4).
+  // When they do, mutating this array must also mark the window dirty.
+  const sources: LightSource[] = [];
+
   function resize(): void {
     const dpr = Math.min(devicePixelRatio || 1, 2);
     canvas.width = innerWidth * dpr;
@@ -60,20 +73,31 @@ export function createRenderer(canvas: HTMLCanvasElement, world: WorldState, atl
     screenToWorld(cam: Camera, clientX: number, clientY: number): { u: number; v: number } {
       return proj.screenToWorld(cam, clientX, clientY, canvas);
     },
+    // world light at a position, e.g. to tint an entity via EntityDraw.tint
+    lightAt(u: number, v: number): [number, number, number] {
+      return lightmap.lightAt(u, v, win.u0, win.v0, sunPhiAt(world.tick));
+    },
     render(w: WorldState, cam: Camera, ents: EntityDraw[], now: number): void {
       gpu.poll();
       if (w.rev !== drawnRev) {
         drawnRev = w.rev;
         win.markDirty();
       }
+      // every light-relevant change (tiles, window origin) redraws the
+      // window, so the lightmap recomputes exactly when the tile pass does
       if (win.update(cam)) {
         gpu.begin("tiles");
         tiles.draw(w);
         gpu.end();
+        perf.begin("light");
+        lightmap.compute(win.u0, win.v0, sources);
+        gl.bindTexture(gl.TEXTURE_2D, lightTex);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, win.WC, win.WR, gl.RGBA, gl.UNSIGNED_BYTE, lightmap.out);
+        perf.end("light");
       }
       const frame = proj.frame(cam, canvas.width);
       gpu.begin("warp");
-      warp.draw(frame, tiles.texture, now);
+      warp.draw(frame, tiles.texture, lightTex, sunPhiAt(w.tick), now);
       gpu.end();
       gpu.begin("entities");
       perf.begin("entities");

@@ -210,6 +210,20 @@ implementation for all of this.
   transform: `(u,v)` → screen position + local rotation + depth scale. Their
   pixels sit off the world grid; that is the accepted Terraria trade. Grid-
   locked content lives in the buffer; movers live here.
+- **Lighting**: flood propagation with the transmittance decomposition,
+  chosen by side-by-side comparison in the lighting lab
+  (`packages/client/spikes/lighting`, `/lighting.html` — kept as the tuning
+  tool; retune there first, then update `src/render/lighting.ts`). The
+  lightmap is one RGBA texel per window tile: RGB = local sources (core,
+  later torches), A = sky transmittance. The warp shader converts A to color
+  per pixel via the analytic sun — a world direction derived from the
+  server-synced `world.tick`, so day/night and the terminator are
+  multiplayer-consistent with zero protocol. Post look: gamma 0.7, 5 light
+  levels + bayer dither, darkness floor 0.01. Entities are tinted CPU-side
+  (`EntityDraw.tint`) from the same lightmap; the sky palette is
+  single-sourced to GLSL and TS from `lighting.ts`. Lighting is cosmetic
+  only — if gameplay ever reads light (spawns, growth), that will be a
+  separate, dumber server-side system.
 - **Art pipeline**: all visuals come from a sprite atlas. Hand-made pixel art
   (Ben's, deliberately — the human fingerprint on the project), 16px tiles.
   The atlas is a plain PNG + JSON pair; the game only ever loads that pair,

@@ -92,6 +92,7 @@ function frame(now: number): void {
       heightTiles: spriteH,
       sprite: renderer.playerSprite,
       flipX: pose.facing < 0,
+      tint: renderer.lightAt(pose.u, pose.v - 0.4),
     });
   }
   entities.push({
@@ -101,6 +102,7 @@ function frame(now: number): void {
     heightTiles: spriteH,
     sprite: renderer.playerSprite,
     flipX: player.facing < 0,
+    tint: renderer.lightAt(u, v - 0.4), // sample at the chest, not the feet
   });
 
   const pt = input.pointer();

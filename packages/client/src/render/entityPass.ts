@@ -1,5 +1,5 @@
 import type { UVRect } from "../assets";
-import { ATLAS_QUAD_FS, compileProgram, createQuadVAO } from "./glx";
+import { compileProgram, createQuadVAO } from "./glx";
 import type { CameraFrame, Projection } from "./projection";
 
 // Pass 3, the movement layer: dynamic entities draw at screen resolution
@@ -14,6 +14,7 @@ export interface EntityDraw {
   heightTiles: number;
   sprite: UVRect;
   flipX: boolean;
+  tint?: readonly [number, number, number]; // world light at the entity; omit for full-bright
 }
 
 export function createEntityPass(
@@ -38,7 +39,19 @@ export function createEntityPass(
     vUV = vec2(mix(uUVRect.x, uUVRect.z, aCorner.x), mix(uUVRect.y, uUVRect.w, aCorner.y));
   }`;
 
-  const prog = compileProgram(gl, vs, ATLAS_QUAD_FS);
+  const fs = `#version 300 es
+  precision mediump float;
+  uniform sampler2D uAtlas;
+  uniform vec3 uTint;
+  in vec2 vUV;
+  out vec4 o;
+  void main() {
+    o = texture(uAtlas, vUV);
+    if (o.a < 0.01) discard;
+    o.rgb *= uTint;
+  }`;
+
+  const prog = compileProgram(gl, vs, fs);
   const loc = (name: string) => gl.getUniformLocation(prog, name);
   const vao = createQuadVAO(gl);
 
@@ -60,6 +73,8 @@ export function createEntityPass(
     gl.uniform2f(loc("uHalf"), (e.widthTiles / 2) * tilePxDev, (e.heightTiles / 2) * tilePxDev);
     gl.uniform1f(loc("uRot"), the - frame.th);
     gl.uniform4f(loc("uUVRect"), e.flipX ? u1 : u0, v0, e.flipX ? u0 : u1, v1);
+    const [tr, tg, tb] = e.tint ?? [1, 1, 1];
+    gl.uniform3f(loc("uTint"), tr, tg, tb);
     gl.uniform1i(loc("uAtlas"), 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, atlasTex);
