@@ -1,0 +1,73 @@
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tree Studio</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-mode="species">
+  <header class="topbar">
+    <div class="wordmark"><span>ORBITAL BOTANY UNIT</span><strong>TREE·STUDIO</strong></div>
+    <nav class="mode-tabs" aria-label="Workspace">
+      <button id="mode-species" class="active"><i></i>species registry</button>
+      <button id="mode-practice"><i></i>practice plots</button>
+    </nav>
+    <div class="top-status"><small id="dirty-state">DISK ALIGNED</small><strong id="active-species">—</strong></div>
+    <button id="reload" class="chrome-button">reload</button>
+    <button id="save" class="save-button">save species</button>
+  </header>
+
+  <main class="workbench">
+    <aside class="species-rail">
+      <div class="rail-heading"><span>SPECIMEN INDEX</span><b>01</b></div>
+      <div id="species-list" class="species-list"></div>
+      <div class="rail-actions">
+        <button id="add-species">＋ duplicate</button>
+        <button id="delete-species">− remove</button>
+      </div>
+      <div class="operations">
+        <span>TRANSFER BAY</span>
+        <button id="transfer-species">fork to practice</button>
+        <button id="copy-config">copy config</button>
+        <button id="paste-config">paste config</button>
+        <button id="import-config">import JSON</button>
+        <button id="export-config">export JSON</button>
+        <input id="import-file" type="file" accept="application/json,.json" hidden />
+      </div>
+      <div class="field-note"><i></i><p>Main registry writes directly to game data. Practice plots never enter world generation until promoted.</p></div>
+    </aside>
+
+    <section class="stage-column">
+      <div class="stage-header">
+        <div><span>ISOLATED GROWTH CHAMBER</span><strong>FLAT GROUND · NO COMPETITION</strong></div>
+        <div class="stage-tools">
+          <button id="fit">fit</button><button id="structure">structure</button><button id="pin-baseline">pin A/B</button>
+        </div>
+      </div>
+      <div class="hero-stage"><canvas id="tree-canvas"></canvas><div class="stage-reticle tl"></div><div class="stage-reticle br"></div></div>
+      <div class="timeline">
+        <button id="play" class="play">play</button>
+        <div class="age-control"><div><strong id="age-readout">90 attempts</strong><span id="worldgen-marker">worldgen maturity 90</span></div><input id="age" type="range" min="0" max="360" value="90" /></div>
+        <label class="seed-control"><span>RNG SEED</span><input id="seed" type="number" min="0" max="4294967295" value="1" /><button id="reroll">↻</button></label>
+      </div>
+      <div class="sample-deck">
+        <section><header><b>GROVE / DISTRIBUTION</b><span>six adjacent seeds</span></header><div id="grove" class="sample-strip"></div></section>
+        <section><header><b>AGE LADDER</b><span>selected seed through time</span></header><div id="age-ladder" class="sample-strip"></div></section>
+      </div>
+    </section>
+
+    <aside class="control-rail">
+      <div class="control-tabs" role="tablist" aria-label="Inspector view">
+        <button id="tab-physiology" class="active" role="tab" aria-selected="true">PHYSIOLOGY</button>
+        <button id="tab-readout" role="tab" aria-selected="false">READOUT</button>
+      </div>
+      <div id="physiology-panel" role="tabpanel"><div id="field-groups" class="field-groups"></div></div>
+      <section id="readout-panel" class="readout-panel" role="tabpanel" hidden><h3>LIVE MEASUREMENTS</h3><div id="metrics" class="metrics"></div><h3>ACTION HISTOGRAM</h3><div id="histogram" class="histogram"></div></section>
+    </aside>
+  </main>
+
+  <footer class="statusbar"><span class="signal">● SIM</span><p id="status-message">booting arboretum…</p><span>SPACE play</span><span>← → age</span><span>⇧ ±10</span><span>TAB A/B</span><span>⌘S save</span><button id="undo">undo</button><button id="redo">redo</button></footer>
+  <div id="error-banner" class="error-banner"></div>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
