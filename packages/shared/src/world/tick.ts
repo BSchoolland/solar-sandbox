@@ -12,11 +12,20 @@ export function runSystems(systems: System[], tick: number): void {
   }
 }
 
-// Pending future work at specific tiles ("water flows in 30 ticks", "fire
-// spreads in 180"). Only real pending work is ever stored, so a quiet planet
-// costs nothing. This is world state and serializes with it.
+// What a piece of scheduled work acts on. There are only two ways to address
+// anything in the world, and they describe where state is kept rather than what
+// the thing is: tiles live in the tile array and are addressed by index;
+// everything else carries its own id, drawn from one id space shared by all
+// objects.
+export type ScheduledTarget =
+  | { type: "tile"; tileIndex: number }
+  | { type: "object"; objectId: number };
+
+// Pending future work ("water flows in 30 ticks", "fire spreads in 180"). Only
+// real pending work is ever stored, so a quiet planet costs nothing. This is
+// world state and serializes with it.
 export interface ScheduledTick {
-  tileIndex: number;
+  target: ScheduledTarget;
   kind: number;
 }
 
@@ -25,12 +34,12 @@ export type ScheduledTicks = Map<number, ScheduledTick[]>;
 export function schedule(
   st: ScheduledTicks,
   atTick: number,
-  tileIndex: number,
+  target: ScheduledTarget,
   kind: number,
 ): void {
   const entries = st.get(atTick);
-  if (entries) entries.push({ tileIndex, kind });
-  else st.set(atTick, [{ tileIndex, kind }]);
+  if (entries) entries.push({ target, kind });
+  else st.set(atTick, [{ target, kind }]);
 }
 
 // Removes and returns the work due at `tick`.

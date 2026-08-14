@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "species": [
+    {
+      "id": 0,
+      "key": "default",
+      "name": "Default",
+      "worldgenWeight": 1,
+      "attemptIntervalSeconds": 2,
+      "startingEnergy": 12,
+      "maxStoredEnergy": 1000,
+      "growth": {
+        "maxLeafGrowthStage": 5,
+        "maxWoodGrowthStage": 10,
+        "maxBranchGrowthStage": 4,
+        "maxBranchDepth": 2,
+        "minimumBranchSeparation": 3,
+        "minimumCanopyHeight": 1,
+        "woodStrength": 4,
+        "branchStrength": 2,
+        "weightlessBranches": 1,
+        "leafSupportStageDifference": 3,
+        "maxRootGrowthStage": 6,
+        "maxRootDepth": 2,
+        "minimumRootBranchDepth": 2,
+        "rootStrength": 5,
+        "rootEnergyPerThickness": 1,
+        "strategicBias": 0.6,
+        "crownBalance": 0
+      },
+      "habits": {
+        "germinate": 1,
+        "extendTrunk": 1,
+        "extendBranch": 1,
+        "replaceLeafWithBranch": 1,
+        "dropBranch": 1,
+        "shedLeavesAndThicken": 1,
+        "thickenWood": 1,
+        "growLeaf": 1,
+        "placeLeaf": 1,
+        "growTaproot": 1,
+        "extendRoot": 1,
+        "branchRoot": 1,
+        "thickenRoot": 1
+      },
+      "colors": {
+        "bark": "#75492f",
+        "barkGrain": "#a86d3e",
+        "foliage": "#337a3a",
+        "foliageTip": "#5aa845",
+        "canopy": "#1f4a2c",
+        "canopyRim": "#16301f",
+        "moss": "#1f4a2c",
+        "mossShadow": "#16301f",
+        "root": "#4a2f33",
+        "rootShadow": "#2a1d2e",
+        "mineral": "#33334a"
+      }
+    }
+  ]
+}

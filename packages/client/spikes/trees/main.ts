@@ -107,7 +107,7 @@ function inspect(screenX: number, screenY: number): void {
             : owned.block.kind === "root"
               ? `root ${owned.block.thickness} · depth ${owned.block.depth}`
               : `leaf ${owned.block.growthStage}`;
-      coordinates.textContent = `${hovered.x}, ${hovered.y} · ${blockName} · ${owned.tree.energy.toFixed(2)} energy · +${owned.tree.energyProductionPerTick.toFixed(2)}/tick (leaf ${owned.tree.leafEnergyPerTick.toFixed(2)} · root ${owned.tree.rootEnergyPerTick.toFixed(2)})`;
+      coordinates.textContent = `${hovered.x}, ${hovered.y} · ${blockName} · ${owned.tree.energy.toFixed(2)} energy · +${owned.tree.energyProductionPerSecond.toFixed(2)}/s (leaf ${owned.tree.leafEnergyPerSecond.toFixed(2)} · root ${owned.tree.rootEnergyPerSecond.toFixed(2)})`;
     } else {
       coordinates.textContent = `${hovered.x}, ${hovered.y} · ${tileNames[tileAt(world, hovered.x, hovered.y)]}`;
     }
@@ -153,6 +153,7 @@ function plantAt(position: GridPosition): void {
     rootStrength: rootStrength.valueAsNumber,
     rootEnergyPerThickness: rootEnergyPerThickness.valueAsNumber,
     strategicBias: strategicBias.valueAsNumber / 100, // the form asks in percent
+    crownBalance: 0,
   };
   if (
     !isPositiveInteger(growth.maxLeafGrowthStage) ||
@@ -258,6 +259,7 @@ function advanceTicks(count: number): void {
     for (const tree of trees) {
       const action = tree.takeTurnAction(
         (x, y, medium) => canTreeOccupy(tree, x, y, medium),
+        Math.random,
       );
       if (action) {
         treeOccupancy.apply(tree, action.changes);

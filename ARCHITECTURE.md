@@ -55,8 +55,10 @@ refactor.
    reproducible anywhere from one integer.
 6. **Rendering is a pure reader of state.** The renderer never mutates the sim.
 7. **All rates and gameplay constants are configuration.** One `config.ts` in
-   shared. Gameplay constants are expressed in per-second units and converted
-   at boot, so changing tick rates never silently changes game feel.
+   shared for the engine, and one per content module beside its code (see
+   Engine and content modules). Gameplay constants are expressed in per-second
+   units and converted at boot, so changing tick rates never silently changes
+   game feel.
 8. **The sim consumes `InputFrame`s** (move axis, aim vector, buttons, hotbar)
    and never knows whether one came from keyboard, gamepad, or the network.
    Keyboard+mouse and controller are both first-class from day one.
@@ -67,10 +69,21 @@ refactor.
 solar-sandbox/
   packages/
     shared/     # the actual game: sim, worldgen, protocol, registries, config
+      src/world/    # tiles, objects, worldgen, the tick scheduler
+      src/net/      # protocol and transport
+      src/player/   # player state and input frames
+      src/util/     # rng, perf
+      src/content/  # content modules; nothing outside imports from inside
     server/     # Bun: WebSocket host, authoritative loop, persistence, replay
     client/     # Vite + TS: renderer, input, interpolation, UI
+      src/render/   # passes, lighting, GL plumbing
+      src/content/  # client half of the content modules
   spikes/       # throwaway experiments; render-spike.html is the renderer reference
 ```
+
+Engine code lives in the topic directories; everything under `src/content/` is a
+content module and is reachable only through the interfaces in
+`src/world/objects.ts` and `client/src/render/worldObjects.ts`.
 
 Bun workspaces. TypeScript everywhere, strict.
 
@@ -106,6 +119,78 @@ Consequences worth remembering:
   server writing flat files on an interval; no database until there's a
   demonstrated reason.
 
+Trees are a content module (see below) and the first world-object kind. They
+are grid-locked structures layered over terrain rather than terrain block ids:
+roots can coexist with dirt, while trunks and canopies occupy negative `v` sky
+rows that the terrain array does not store. Synced tree state is plain
+`{id, kind, speciesId, anchor, blocks}` data with anchor-relative block
+coordinates; energy, random state, attempt count, and scheduling remain
+authoritative server-only simulation state. Planet saves must persist that
+simulation state alongside visible tree blocks or resumed growth will diverge.
+A derived occupancy index normalizes `u` for growth competition and client
+lighting.
+
+Species are versioned, validated module data in
+`packages/shared/src/content/trees/data/tree-species.json`, keyed by stable explicit IDs rather
+than array position. Worldgen chooses among species with positive weights using
+a separate position-stable hash, then resolves each tree's physiology, habits,
+cadence, and semantic colors through that registry. Tree Studio
+(`packages/client/tools/tree-studio`, `bun run tree-studio`) owns this exact data
+file. Its practice plots are ignored local files and cannot enter the game
+without an explicit promotion. Its preview passes unsaved species through the
+same shared growth-attempt function and client tree compositor used by the game,
+but models an isolated flat plot rather than terrain and competition. Saving
+species deliberately does not hot-swap an active world: restart the game server
+and regenerate the planet so deterministic simulation rules cannot change
+mid-world.
+
+Trees do not collide with players;
+chopping, drops, planting, and reactions to mined supporting terrain arrive
+with the item/mining systems rather than being partially implemented here.
+
+## Engine and content modules
+
+The repo splits into an **engine** — world state, protocol, scheduler, worldgen
+pipeline, renderer skeleton — and **content modules** that put things in the
+world. Trees are the first, and the split exists because of how they arrived:
+~2,600 lines of growth rules written by an agent, not read line by line the way
+the engine is. Content that has not been fully audited must not be load-bearing,
+so it is quarantined.
+
+The rule: **a content module sits entirely behind an interface the engine owns,
+and the engine never imports the module.**
+
+- `shared/src/world/objects.ts` is that interface. `WorldObject` is an id and a kind
+  and nothing else; `WorldObjectKind` is the hook set — worldgen placement,
+  clone, apply-changes, hash contribution, and a per-world `ObjectSimulation`
+  whose scheduled tick returns opaque changes plus its next wakeup.
+- `client/src/render/worldObjects.ts` is the client half: what a kind
+  contributes to the light-material field, and its camera-window render pass.
+  Split in two because lighting is plain CPU work and a pass needs GL.
+- A module's state is opaque above it. Object payloads cross the wire as
+  kind-owned blobs; the receiver dispatches on the kind it already holds for
+  that id and throws on a kind nobody registered. Simulation state — energy,
+  RNG, occupancy — never leaves the server and is never hashed.
+- Registration is one line per side, in `shared/src/content/index.ts` and
+  `client/src/content/index.ts`. Those two files are the only places a module is
+  named, which is what keeps the dependency pointing one way.
+- A module owns its own constants and data files. Tree spacing lives in
+  `shared/src/content/trees/`, not in `config.ts`.
+- The quarantine is a path: everything under `src/content/` is a module, so
+  "unaudited code" is a directory rather than a convention, and deleting a
+  module is deleting one directory.
+
+What this buys beyond quarantine: the next kind — plants, machines, whatever
+grows or runs on its own clock — implements the same interface instead of
+copying tree patterns, and none of it lands in the files we read closely. What
+it costs: the engine arbitrates one object id space and one scheduler for
+everyone, and there is an indirection between "a tree grew" and "the server
+broadcast it".
+
+`WorldObject` deliberately carries no position. A tree anchors to a column and
+grows relative to it; a machine will sit in the tile array. Where a kind lives
+is the kind's business until something in the engine needs to ask.
+
 ## Time
 
 One base clock; everything else is a cadence on top of it. Stolen largely from
@@ -118,9 +203,13 @@ Minecraft, which got this right.
 - **Block update events**: a tile change notifies neighbors, which may react
   (sand falls, water finds an opening, machines notice inputs). Cost scales
   with change, not world size.
-- **Scheduled ticks**: a priority queue of `(tick, position, kind)` for
-  anything that takes time — fire spread, fluid steps, growth. The queue only
-  holds real pending work; a quiet planet costs nothing.
+- **Scheduled ticks**: a priority queue of `(tick, target, kind)` for anything
+  that takes time — fire spread, fluid steps, growth. A target is either a tile
+  index or something with its own identity, because not everything that grows
+  lives in the tile array. The queue only holds real pending work; a quiet
+  planet costs nothing. Trees are its first live consumer: each due event
+  analytically accrues energy for elapsed time, attempts at most one growth
+  action, and schedules the next attempt.
 - **Random ticks**: active regions hand out a few random positions per tick to
   tile types that opt in (grass spread, ambient change). Life without ever
   scanning the world.
@@ -159,7 +248,9 @@ everything, always — measured at effectively zero cost.
   insurance that embedded solo stays cheap to add).
 - **Protocol**: typed message unions in `shared/protocol.ts`, JSON first
   (binary is a later optimization), with a version field from day one. The
-  one exception: the join world snapshot rides as a binary blob.
+  tile snapshot rides as a binary blob; the smaller world-object snapshot
+  accompanies the JSON welcome, followed by per-object change deltas while
+  connected. Those deltas are written and read by the object's kind alone.
 - **No client world prediction, including your own mining**: the client's
   world is a mirror mutated only by server events; your block breaks when the
   server says so. On a local server the round-trip is sub-millisecond; over
@@ -186,12 +277,16 @@ are what make determinism trustworthy rather than aspirational.
 Established by `spikes/render-spike.html`; the spike is the reference
 implementation for all of this.
 
-- **Pipeline**: draw everything axis-aligned into a flat tile-space texture (a
-  camera window, ~96×64 tiles, redrawn each frame — not the whole planet),
-  then one fragment-shader pass performs the inverse log-polar warp
-  (screen px → radius/angle → `(u,v)` → sample). The buffer extends above the
-  surface so airborne sprites exist. LOD swap to merged color bands at
-  whole-planet zoom.
+- **Pipeline**: draw everything grid-locked axis-aligned into a flat tile-space
+  texture (a camera window, ~96×64 tiles, redrawn only when its origin or
+  visible world state changes), then one fragment-shader pass performs the
+  inverse log-polar warp (screen px → radius/angle → `(u,v)` → sample). Terrain
+  uses atlas instances; each world-object kind registers a pass that stamps
+  into the same framebuffer (procedural tree composites, cached per tree), so
+  content inherits the warp, lighting, and pixel treatment without a parallel
+  render path. The buffer extends above the
+  surface so airborne sprites and canopies exist. LOD swaps to merged color
+  bands at whole-planet zoom.
 - **Look**: world-anchored pixels, raw nearest sampling (spike mode 1).
   Texels rotate with the world; camera counter-rotation keeps the area near
   screen center axis-aligned, so crawl lives only at the periphery. Fat-pixel
@@ -218,7 +313,11 @@ implementation for all of this.
   later torches), A = sky transmittance. The warp shader converts A to color
   per pixel via the analytic sun — a world direction derived from the
   server-synced `world.tick`, so day/night and the terminator are
-  multiplayer-consistent with zero protocol. Post look: gamma 0.7, 5 light
+  multiplayer-consistent with zero protocol. Flooding runs over a material
+  field (`lightMaterials.ts`) rather than the tile array, so terrain and the
+  object layer compose outside the algorithm; terrain, wood, and foliage carry
+  distinct transmittance so trees shade the world without turning trunks and
+  canopy undersides into opaque black shafts. Post look: gamma 0.7, 5 light
   levels + bayer dither, darkness floor 0.01. Entities are tinted CPU-side
   (`EntityDraw.tint`) from the same lightmap; the sky palette is
   single-sourced to GLSL and TS from `lighting.ts`. Lighting is cosmetic

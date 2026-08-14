@@ -60,6 +60,7 @@ const TREE_CONFIG: TreeGrowthConfig = {
   rootStrength: 5,
   rootEnergyPerThickness: 1,
   strategicBias: 0.6,
+  crownBalance: 0,
 };
 
 const randomSource = (seed: number): (() => number) => () => {

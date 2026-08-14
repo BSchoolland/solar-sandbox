@@ -4,7 +4,7 @@ import {
   type ActionRule,
   type GrowthAction,
   type PlantDefinition,
-} from "../../spikes/trees/growth";
+} from "../../src/content/trees/growth";
 
 interface TestBlock {
   x: number;
@@ -113,6 +113,7 @@ function createEngine(rules: readonly TestRule[]): GrowthEngine<Record<never, ne
     cloneBlock: (block) => ({ ...block }),
     energyProduction: () => 0,
     energyProductionAfter: () => 0,
+    actionPreference: () => 1,
     growthChance: () => 1,
     strategicBias: () => 0,
     assertInitialState: () => {},

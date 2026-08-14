@@ -25,6 +25,7 @@ const BASE: TreeGrowthConfig = {
   rootStrength: 5,
   rootEnergyPerThickness: 1,
   strategicBias: 0.6,
+  crownBalance: 0,
 };
 
 const SPECIES: readonly [string, TreeGrowthConfig][] = [

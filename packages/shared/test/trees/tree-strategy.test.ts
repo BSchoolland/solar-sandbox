@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import type { GrowthMedium } from "../../spikes/trees/growth";
-import { Tree, type TreeBlock, type TreeGrowthConfig } from "../../spikes/trees/tree";
+import type { GrowthMedium } from "../../src/content/trees/growth";
+import { Tree, type TreeBlock, type TreeGrowthConfig } from "../../src/content/trees/tree";
+import { crownMassBalance } from "../../src/content/trees/treeRules";
+import { DEFAULT_TREE_SPECIES } from "../../src/content/trees/treeSpecies";
+import {
+  applyTreeBlockChanges,
+  attemptTreeGrowth,
+  type TreeSimulationState,
+  type TreeState,
+} from "../../src/content/trees/trees";
+import { hash2 } from "../../src/util/rng";
 
 const GROWTH: TreeGrowthConfig = {
   maxLeafGrowthStage: 20,
@@ -14,6 +23,7 @@ const GROWTH: TreeGrowthConfig = {
   weightlessBranches: 1,
   leafSupportStageDifference: 3,
   strategicBias: 0,
+  crownBalance: 0,
   maxRootGrowthStage: 6,
   maxRootDepth: 2,
   minimumRootBranchDepth: 1,
@@ -46,7 +56,7 @@ const balanced = (strategicBias: number, blocks?: readonly TreeBlock[]): Tree =>
   new Tree({
     desiredSize: 30,
     growth: { ...GROWTH, strategicBias },
-    energyProductionPerTick: 0,
+    energyProductionPerSecond: 0,
     energy: 1000,
     blocks: blocks ?? [
       { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -88,25 +98,78 @@ function runTicks(tree: Tree, ticks: number, seed: number): void {
   for (let tick = 0; tick < ticks; tick++) tree.takeTurn(anywhere, random);
 }
 
+describe("crown balance", () => {
+  const averageBalance = (preference: number): number => {
+    let total = 0;
+    for (let seed = 1; seed <= 120; seed++) {
+      const species = {
+        ...DEFAULT_TREE_SPECIES,
+        growth: { ...DEFAULT_TREE_SPECIES.growth, crownBalance: preference },
+      };
+      let tree: TreeState = {
+        id: 1,
+        speciesId: species.id,
+        anchorU: 0,
+        anchorV: 0,
+        blocks: [{ kind: "seed", x: 0, y: 0 }],
+      };
+      let simulation: TreeSimulationState = {
+        treeId: 1,
+        energy: species.startingEnergy,
+        attempts: 0,
+        rngState: hash2(seed, 0),
+        lastAttemptTick: 0,
+      };
+      for (let age = 0; age < 120; age++) {
+        const result = attemptTreeGrowth(
+          tree,
+          simulation,
+          species,
+          species.attemptIntervalSeconds,
+          (_x, y, medium) => medium === "air" ? y <= 0 : y > 0,
+        );
+        simulation = result.simulation;
+        if (result.action) {
+          tree = {
+            ...tree,
+            blocks: applyTreeBlockChanges(tree.blocks, result.action.changes),
+          };
+        }
+      }
+      total += crownMassBalance({ blocks: tree.blocks }).score;
+    }
+    return total / 120;
+  };
+
+  test("preference improves average crown mass balance across seeds", () => {
+    expect(averageBalance(1)).toBeGreaterThan(averageBalance(0));
+  });
+
+  test("rejects crown balance outside zero and one", () => {
+    expect(() => Tree.plant(0, 0, 10, { ...GROWTH, crownBalance: 1.1 }))
+      .toThrow("crownBalance must be between zero and one");
+  });
+});
+
 describe("strategic bias", () => {
   test("a fully strategic tree only takes actions with the best energy gain", () => {
     const tree = balanced(1);
-    const before = tree.energyProductionPerTick;
+    const before = tree.energyProductionPerSecond;
 
     expect(tree.takeTurn(anywhere, () => 0)).toBe(1);
 
-    expect(tree.energyProductionPerTick).toBeGreaterThan(before);
+    expect(tree.energyProductionPerSecond).toBeGreaterThan(before);
   });
 
   test("an unbiased tree ignores gain entirely", () => {
     // Roots are the bottleneck, so growing a leaf gains nothing. With no
     // bias the tree still spends its turn on one.
     const tree = balanced(0);
-    const before = tree.energyProductionPerTick;
+    const before = tree.energyProductionPerSecond;
 
     tree.takeTurn(airOnly, () => 0);
 
-    expect(tree.energyProductionPerTick).toBe(before);
+    expect(tree.energyProductionPerSecond).toBe(before);
   });
 
   test("bias zero draws exactly as weighted selection always did", () => {
@@ -124,7 +187,7 @@ describe("strategic bias", () => {
     const production = [0, 0.5, 1].map((bias) => {
       const tree = balanced(bias);
       runTicks(tree, 60, 11);
-      return tree.energyProductionPerTick;
+      return tree.energyProductionPerSecond;
     });
 
     expect(production[1]!).toBeGreaterThan(production[0]!);
@@ -147,7 +210,7 @@ describe("strategic bias", () => {
       const tree = Tree.plant(48, surface - 1, 100, { ...LAB, strategicBias });
       const random = stream(seed);
       for (let tick = 0; tick < 50; tick++) tree.takeTurn(world, random);
-      return tree.energyProductionPerTick;
+      return tree.energyProductionPerSecond;
     };
 
     for (const seed of [3, 11, 29, 47, 83]) {
@@ -175,25 +238,25 @@ describe("strategic bias", () => {
 
     runTicks(rootStarved, 20, 3);
 
-    expect(rootStarved.rootEnergyPerTick).toBeGreaterThan(0.5);
-    expect(rootStarved.energyProductionPerTick).toBe(
-      Math.min(rootStarved.leafEnergyPerTick, rootStarved.rootEnergyPerTick),
+    expect(rootStarved.rootEnergyPerSecond).toBeGreaterThan(0.5);
+    expect(rootStarved.energyProductionPerSecond).toBe(
+      Math.min(rootStarved.leafEnergyPerSecond, rootStarved.rootEnergyPerSecond),
     );
   });
 
   test("ties are still broken by the rule weights, not by rule order", () => {
     // A bare seed has one legal action and no way to gain, so a fully
     // strategic tree must still fall through to a weighted roll.
-    const tree = Tree.plant(12, 20, 100, { ...GROWTH, strategicBias: 1 });
+    const tree = Tree.plant(12, 20, 100, { ...GROWTH, strategicBias: 1, crownBalance: 0 });
 
     expect(tree.takeTurn(anywhere, () => 0)).toBe(1);
     expect(tree.blockAt(12, 20)).toMatchObject({ kind: "wood", thickness: 1 });
   });
 
   test("rejects a bias outside zero and one", () => {
-    expect(() => Tree.plant(12, 20, 100, { ...GROWTH, strategicBias: 1.5 }))
+    expect(() => Tree.plant(12, 20, 100, { ...GROWTH, strategicBias: 1.5, crownBalance: 0 }))
       .toThrow("strategicBias must be between zero and one");
-    expect(() => Tree.plant(12, 20, 100, { ...GROWTH, strategicBias: -0.1 }))
+    expect(() => Tree.plant(12, 20, 100, { ...GROWTH, strategicBias: -0.1, crownBalance: 0 }))
       .toThrow("strategicBias must be between zero and one");
   });
 });

@@ -104,7 +104,7 @@ export function createTilePass(
     perf.end("upload");
   }
 
-  return { texture, draw };
+  return { texture, framebuffer: fbo, draw };
 }
 
 export type TilePass = ReturnType<typeof createTilePass>;

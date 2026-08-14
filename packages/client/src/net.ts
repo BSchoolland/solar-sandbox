@@ -1,8 +1,10 @@
 import {
+  applyObjectChanges,
   createWorld,
   hashWorld,
   INTERPOLATION_DELAY_MS,
   PROTOCOL_VERSION,
+  setObjects,
   setTile,
   TAG_TILE_SNAPSHOT,
   wrapDelta,
@@ -78,6 +80,10 @@ export function connect(url: string, name: string): Promise<Net> {
           if (!world) throw new Error("tile before welcome");
           setTile(world, msg.u, msg.v, msg.id);
           return;
+        case "object":
+          if (!world) throw new Error("object change before welcome");
+          applyObjectChanges(world, msg.objectId, msg.changes);
+          return;
         case "hash":
           return onHash(msg);
       }
@@ -88,6 +94,7 @@ export function connect(url: string, name: string): Promise<Net> {
       selfId = msg.id;
       world = createWorld(msg.planet);
       world.tick = msg.tick;
+      setObjects(world, msg.objects);
       const now = performance.now();
       for (const p of msg.players) {
         remotes.set(p.id, {

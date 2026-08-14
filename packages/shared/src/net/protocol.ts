@@ -1,7 +1,8 @@
-import type { PlanetConfig } from "./planet";
-import type { PlayerState } from "./player";
+import type { ObjectChanges, WorldObject } from "../world/objects";
+import type { PlanetConfig } from "../world/planet";
+import type { PlayerState } from "../player/player";
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const SERVER_PORT = 3001;
 
 // Binary frames identify themselves: byte 0 is the tag, the payload follows.
@@ -32,6 +33,7 @@ export type ServerMessage =
       v: number;
       planet: PlanetConfig;
       tick: number;
+      objects: WorldObject[];
       id: number;
       players: RosterEntry[];
     }
@@ -39,7 +41,11 @@ export type ServerMessage =
   | { type: "join"; id: number; name: string }
   | { type: "leave"; id: number }
   | { type: "players"; tick: number; players: { id: number; state: PlayerState }[] }
+  // The two ways the world changes: a tile at a coordinate, or an object
+  // addressed by id. An object's payload is written and read by its kind alone;
+  // the receiver dispatches on the kind it already has for that id.
   | { type: "tile"; u: number; v: number; id: number }
+  | { type: "object"; objectId: number; changes: ObjectChanges }
   // Drift tripwire: the client hashes its mirror at this tick and screams on mismatch.
   | { type: "hash"; tick: number; hash: number };
 

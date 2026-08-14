@@ -19,6 +19,7 @@ const growth: TreeGrowthConfig = {
   rootStrength: 5,
   rootEnergyPerThickness: 1,
   strategicBias: 0.6,
+  crownBalance: 0,
 };
 
 describe("tree occupancy", () => {

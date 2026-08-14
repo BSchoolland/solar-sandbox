@@ -4,15 +4,19 @@ import { createCameraWindow } from "./cameraWindow";
 import { createEntityPass, type EntityDraw } from "./entityPass";
 import { createAtlasTexture } from "./glx";
 import { createGpuTimers } from "./gpuTimers";
+import { worldLightMaterials } from "./lightMaterials";
 import { createLightmap, sunPhiAt, type LightSource } from "./lighting";
 import { createProjection, type Camera } from "./projection";
 import { createTilePass } from "./tilePass";
 import { createWarpPass } from "./warpPass";
+import { createWorldObjectLayers, syncWorldObjectLayers } from "./worldObjects";
 
 // The pipeline established by spikes/render-spike.html:
 //   1. tilePass: stamp tiles axis-aligned into a flat camera-window texture
 //   2. warpPass: one fragment-shader pass warps it to the screen
 //   3. entityPass: dynamic entities at screen resolution on top
+// World objects (trees today) own passes of their own, registered as content
+// and stamped into the same window texture between steps 1 and 2.
 // World-anchored raw-nearest pixels; the camera counter-rotates, so texels
 // near screen center stay axis-aligned. cameraWindow decides when pass 1
 // runs; projection owns the log-polar math the passes share.
@@ -35,7 +39,17 @@ export function createRenderer(canvas: HTMLCanvasElement, world: WorldState, atl
   const entities = createEntityPass(gl, proj, canvas, atlasTex);
   const gpu = createGpuTimers(gl);
 
-  const lightmap = createLightmap(world, win.WC, win.WR);
+  const objectLayers = createWorldObjectLayers(
+    { gl, proj, win, tilePx: atlas.tilePx },
+    world.config,
+  );
+  syncWorldObjectLayers(objectLayers, world);
+  const lightmap = createLightmap(
+    world.config,
+    win.WC,
+    win.WR,
+    worldLightMaterials(world, objectLayers.map((layer) => layer.lighting)),
+  );
   const lightTex = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, lightTex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, win.WC, win.WR, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -59,6 +73,7 @@ export function createRenderer(canvas: HTMLCanvasElement, world: WorldState, atl
   // every setTile bumps world.rev, so a stale tile buffer is impossible —
   // no caller has to remember to invalidate anything
   let drawnRev = world.rev;
+  let syncedObjectRev = world.objectRev;
 
   const dbgExt = gl.getExtension("WEBGL_debug_renderer_info");
   return {
@@ -79,6 +94,10 @@ export function createRenderer(canvas: HTMLCanvasElement, world: WorldState, atl
     },
     render(w: WorldState, cam: Camera, ents: EntityDraw[], now: number): void {
       gpu.poll();
+      if (w.objectRev !== syncedObjectRev) {
+        syncedObjectRev = w.objectRev;
+        syncWorldObjectLayers(objectLayers, w);
+      }
       if (w.rev !== drawnRev) {
         drawnRev = w.rev;
         win.markDirty();
@@ -88,6 +107,7 @@ export function createRenderer(canvas: HTMLCanvasElement, world: WorldState, atl
       if (win.update(cam)) {
         gpu.begin("tiles");
         tiles.draw(w);
+        for (const layer of objectLayers) layer.pass.draw(layer.objects, tiles.framebuffer);
         gpu.end();
         perf.begin("light");
         lightmap.compute(win.u0, win.v0, sources);
