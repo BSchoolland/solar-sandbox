@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Tree, type TreeGrowthConfig } from "../../spikes/trees/tree";
+import { Tree, type TreeGrowthConfig } from "../../src/content/trees/tree";
 
 const GROWTH: TreeGrowthConfig = {
   maxLeafGrowthStage: 20,
@@ -7,10 +7,18 @@ const GROWTH: TreeGrowthConfig = {
   maxBranchGrowthStage: 6,
   maxBranchDepth: 3,
   minimumBranchSeparation: 2,
+  minimumCanopyHeight: 0,
   woodStrength: 100,
   branchStrength: 50,
   weightlessBranches: 1,
   leafSupportStageDifference: 3,
+  strategicBias: 0,
+  crownBalance: 0,
+  maxRootGrowthStage: 6,
+  maxRootDepth: 2,
+  minimumRootBranchDepth: 1,
+  rootStrength: 100,
+  rootEnergyPerThickness: 0.5,
 };
 
 describe("branch growth", () => {
@@ -18,7 +26,7 @@ describe("branch growth", () => {
     expect(() => new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 10, parent: null },
@@ -43,7 +51,7 @@ describe("branch growth", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 2, parent: null },
@@ -68,7 +76,7 @@ describe("branch growth", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -101,11 +109,11 @@ describe("branch growth", () => {
     });
   });
 
-  test("replaces a leaf directly ahead while extending", () => {
+  test("pushes a leaf directly ahead while extending", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -124,7 +132,7 @@ describe("branch growth", () => {
     });
 
     tree.takeTurn(
-      occupiable([9, 20], [10, 19], [10, 21]),
+      occupiable([9, 20], [9, 21], [10, 19], [10, 21]),
       sequence(0, 0),
     );
 
@@ -134,7 +142,13 @@ describe("branch growth", () => {
       direction: { x: -1, y: 0 },
       depth: 1,
     });
-    expect(tree.blocks.filter((block) => block.kind === "leaf")).toHaveLength(1);
+    expect(tree.blocks.filter((block) => block.kind === "leaf")).toHaveLength(2);
+    expect(tree.blockAt(9, 20)).toEqual({
+      kind: "leaf",
+      x: 9,
+      y: 20,
+      growthStage: 1,
+    });
     expect(tree.blockAt(13, 20)?.kind).toBe("leaf");
   });
 
@@ -142,8 +156,8 @@ describe("branch growth", () => {
     const tree = recursiveBranchCandidate(GROWTH);
 
     tree.takeTurn(
-      occupiable([10, 19], [12, 19], [11, 18]),
-      sequence(0, 0.2),
+      occupiable([10, 19], [12, 19], [11, 18], [11, 20]),
+      sequence(0, 0.25),
     );
 
     expect(tree.blockAt(11, 19)).toEqual({
@@ -169,7 +183,7 @@ describe("branch growth", () => {
     expect(() => new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, minimumBranchSeparation: 2 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -202,7 +216,7 @@ describe("branch growth", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, minimumBranchSeparation: 2 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -236,7 +250,7 @@ describe("branch clearance", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -254,7 +268,7 @@ describe("branch clearance", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -281,7 +295,7 @@ describe("branch clearance", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -311,7 +325,7 @@ describe("branch dropping", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, woodStrength: 2, branchStrength: 1, weightlessBranches: 0 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
@@ -343,7 +357,7 @@ describe("branch dropping", () => {
     expect(tree.blocks).toEqual([
       { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
     ]);
-    expect(tree.energy).toBe(100.25);
+    expect(tree.energy).toBe(99);
   });
 });
 
@@ -352,7 +366,7 @@ describe("leaf shedding", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -367,7 +381,7 @@ describe("leaf shedding", () => {
     expect(tree.blockAt(12, 20)).toMatchObject({ thickness: 4 });
     expect(tree.blocks.filter((block) => block.kind === "leaf")).toHaveLength(0);
     expect(tree.blocks.filter((block) => block.kind === "branch")).toHaveLength(0);
-    expect(tree.energy).toBe(100.25);
+    expect(tree.energy).toBe(99);
   });
 });
 
@@ -385,7 +399,7 @@ describe("structural weight", () => {
     expect(() => new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, woodStrength: 1, branchStrength: 0.5 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
@@ -398,7 +412,7 @@ describe("structural weight", () => {
     expect(() => new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, woodStrength: 1, branchStrength: 0.5 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
@@ -412,7 +426,7 @@ describe("structural weight", () => {
     expect(() => new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, branchStrength: 0.5 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 2, parent: null },
@@ -442,7 +456,7 @@ describe("structural weight", () => {
     expect(() => new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, woodStrength: 0.1, branchStrength: 0.05 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
@@ -463,7 +477,7 @@ describe("structural weight", () => {
     expect(() => new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, woodStrength: 0.5, branchStrength: 0.25 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 2, parent: null },
@@ -484,7 +498,7 @@ describe("structural weight", () => {
     expect(() => new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, woodStrength: 0.01, branchStrength: 0.005 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
@@ -497,7 +511,7 @@ describe("structural weight", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, woodStrength: 1, branchStrength: 0.5 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
@@ -516,7 +530,7 @@ function recursiveBranchCandidate(growth: TreeGrowthConfig): Tree {
   return new Tree({
     desiredSize: 30,
     growth,
-    energyProductionPerTick: 0,
+    energyProductionPerSecond: 0,
     energy: 100,
     blocks: [
       { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },

@@ -1,4 +1,10 @@
-import { TICK_HZ, type WorldState } from "@game/shared";
+import { TICK_HZ, type PlanetConfig } from "@game/shared";
+import {
+  LIGHT_MATERIAL,
+  LIGHT_MATERIAL_NAMES,
+  type LightMaterialField,
+  type LightMaterialName,
+} from "./lightMaterials";
 
 // OVERVIEW
 //
@@ -24,14 +30,31 @@ import { TICK_HZ, type WorldState } from "@game/shared";
 
 type RgbColor = readonly [red: number, green: number, blue: number];
 
-// Light loses some strength every time it moves into a neighboring tile.
-// Air lets much more light through than a solid tile does.
-const LIGHT_RETAINED_AFTER_ONE_TILE = {
-  skyThroughAir: 0.8,
-  skyThroughSolid: 0.3,
-  localSourceThroughAir: 0.7,
-  localSourceThroughSolid: 0.3,
+// Light loses some strength every time it moves into a neighboring tile. Air
+// lets much more light through than a solid tile does, and a tree filters it
+// rather than stopping it: a trunk that swallowed all light would stand in a
+// black shaft of its own making.
+const SKY_LIGHT_RETAINED_AFTER_ONE_TILE: Record<LightMaterialName, number> = {
+  air: 0.8,
+  solid: 0.3,
+  wood: 0.7,
+  foliage: 0.55,
 };
+
+const LOCAL_LIGHT_RETAINED_AFTER_ONE_TILE: Record<LightMaterialName, number> = {
+  air: 0.7,
+  solid: 0.3,
+  wood: 0.65,
+  foliage: 0.5,
+};
+
+// Indexed by LightMaterialId so the spreading loops never touch a string.
+const retentionByMaterial = (
+  byName: Record<LightMaterialName, number>,
+): Float32Array => Float32Array.from(LIGHT_MATERIAL_NAMES, (name) => byName[name]);
+
+const SKY_RETENTION = retentionByMaterial(SKY_LIGHT_RETAINED_AFTER_ONE_TILE);
+const LOCAL_RETENTION = retentionByMaterial(LOCAL_LIGHT_RETAINED_AFTER_ONE_TILE);
 
 const CORE_GLOW_STRENGTH = 0.6;
 
@@ -181,19 +204,19 @@ function positiveModulo(value: number, divisor: number): number {
 // This builds the CPU-side lightmap. "windowColumnCount" and
 // "windowRowCount" describe the camera window, not the whole planet.
 export function createLightmap(
-  world: WorldState,
+  planet: PlanetConfig,
   windowColumnCount: number,
   windowRowCount: number,
+  materialAt: LightMaterialField,
 ) {
-  const planetColumnCount = world.config.columns;
-  const planetRowCount = world.config.rows;
+  const planetColumnCount = planet.columns;
+  const planetRowCount = planet.rows;
   const radiansPerPlanetColumn = (2 * Math.PI) / planetColumnCount;
   const lightmapCellCount = windowColumnCount * windowRowCount;
 
   // These arrays are scratch space used while spreading light. Each array has
-  // one entry per lightmap cell. A Uint8Array is enough for solidity because
-  // its entries are only ever 0 (air) or 1 (solid).
-  const cellIsSolid = new Uint8Array(lightmapCellCount);
+  // one entry per lightmap cell. Materials select how much light survives.
+  const cellMaterial = new Uint8Array(lightmapCellCount);
   const skyTransmittance = new Float32Array(lightmapCellCount);
   const localRedLight = new Float32Array(lightmapCellCount);
   const localGreenLight = new Float32Array(lightmapCellCount);
@@ -214,12 +237,7 @@ export function createLightmap(
     localBlueLight.fill(0);
   }
 
-  function worldTileIsSolid(worldColumn: number, worldRow: number): boolean {
-    const tileIndex = worldRow * planetColumnCount + worldColumn;
-    return world.tiles[tileIndex] !== 0;
-  }
-
-  function recordTerrainAndInitialLight(
+  function recordMaterialsAndInitialLight(
     windowLeftWorldColumn: number,
     windowTopWorldRow: number,
   ): void {
@@ -232,22 +250,18 @@ export function createLightmap(
         windowColumn++
       ) {
         const currentCellIndex = cellIndex(windowColumn, windowRow);
-
-        if (worldRow < 0) {
-          // Negative world rows are the open sky above the planet's surface.
-          cellIsSolid[currentCellIndex] = 0;
-          skyTransmittance[currentCellIndex] = 1;
-          continue;
-        }
-
         const worldColumn =
           (windowLeftWorldColumn + windowColumn) % planetColumnCount;
-        cellIsSolid[currentCellIndex] = worldTileIsSolid(
-          worldColumn,
-          worldRow,
-        )
-          ? 1
-          : 0;
+        const material = materialAt(worldColumn, worldRow);
+        cellMaterial[currentCellIndex] = material;
+
+        // Rows above the surface see the sky directly; anything standing in
+        // them still filters what reaches the cell it occupies.
+        if (worldRow < 0) {
+          skyTransmittance[currentCellIndex] = material === LIGHT_MATERIAL.air
+            ? 1
+            : SKY_RETENTION[material]!;
+        }
       }
 
       if (worldRow === planetRowCount - 1) {
@@ -319,16 +333,12 @@ export function createLightmap(
     destinationCellIndex: number,
     neighboringCellIndex: number,
   ): void {
-    const destinationIsSolid = cellIsSolid[destinationCellIndex] === 1;
-    const retainedSkyLight = destinationIsSolid
-      ? LIGHT_RETAINED_AFTER_ONE_TILE.skyThroughSolid
-      : LIGHT_RETAINED_AFTER_ONE_TILE.skyThroughAir;
-    const retainedLocalLight = destinationIsSolid
-      ? LIGHT_RETAINED_AFTER_ONE_TILE.localSourceThroughSolid
-      : LIGHT_RETAINED_AFTER_ONE_TILE.localSourceThroughAir;
+    const material = cellMaterial[destinationCellIndex]!;
+    const retainedSky = SKY_RETENTION[material]!;
+    const retainedLocal = LOCAL_RETENTION[material]!;
 
     const incomingSkyLight =
-      skyTransmittance[neighboringCellIndex] * retainedSkyLight;
+      skyTransmittance[neighboringCellIndex] * retainedSky;
     skyTransmittance[destinationCellIndex] = Math.max(
       skyTransmittance[destinationCellIndex],
       incomingSkyLight,
@@ -338,19 +348,19 @@ export function createLightmap(
       localRedLight,
       destinationCellIndex,
       neighboringCellIndex,
-      retainedLocalLight,
+      retainedLocal,
     );
     spreadColorChannelFromNeighbor(
       localGreenLight,
       destinationCellIndex,
       neighboringCellIndex,
-      retainedLocalLight,
+      retainedLocal,
     );
     spreadColorChannelFromNeighbor(
       localBlueLight,
       destinationCellIndex,
       neighboringCellIndex,
-      retainedLocalLight,
+      retainedLocal,
     );
   }
 
@@ -479,7 +489,7 @@ export function createLightmap(
     lightSources: LightSource[],
   ): void {
     clearLightFromPreviousComputation();
-    recordTerrainAndInitialLight(
+    recordMaterialsAndInitialLight(
       windowLeftWorldColumn,
       windowTopWorldRow,
     );

@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
+  applyObjectChanges,
+  createWorld,
   DEFAULT_PLANET,
+  hashWorld,
   PROTOCOL_VERSION,
+  setObjects,
   TAG_TILE_SNAPSHOT,
   tileAt,
   type PlayerState,
@@ -130,6 +134,39 @@ test("mining is echo-only and server-authoritative", async () => {
   expect(tileAt(game.world, 30, row)).toBe(0);
   a.ws.close();
 });
+
+test("scheduled tree growth converges through protocol deltas", async () => {
+  const isolated = createGameServer(DEFAULT_PLANET, 0);
+  const client = await join(isolated.port, "arborist");
+  try {
+    const mirror = createWorld(client.welcome.planet);
+    mirror.tick = client.welcome.tick;
+    setObjects(mirror, client.welcome.objects);
+    mirror.tiles.set(client.snapshot.subarray(1));
+
+    let sawGrowth = false;
+    for (;;) {
+      const inbound = await client.next();
+      if (inbound instanceof Uint8Array) {
+        throw new Error("unexpected binary frame after initial snapshot");
+      }
+      if (inbound.type === "object") {
+        expect((inbound.changes as unknown[]).length).toBeGreaterThan(0);
+        applyObjectChanges(mirror, inbound.objectId, inbound.changes);
+        sawGrowth = true;
+        continue;
+      }
+      if (inbound.type !== "hash" || !sawGrowth) continue;
+
+      mirror.tick = inbound.tick;
+      expect(hashWorld(mirror)).toBe(inbound.hash);
+      break;
+    }
+  } finally {
+    client.ws.close();
+    isolated.stop();
+  }
+}, 10_000);
 
 test("out-of-reach mining kicks the client and changes nothing", async () => {
   const a = await join(game.port, "cheater");

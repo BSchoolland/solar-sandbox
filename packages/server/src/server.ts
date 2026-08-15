@@ -1,10 +1,14 @@
 import {
+  applyObjectChanges,
   DEFAULT_PLANET,
-  generatePlanet,
+  drainScheduled,
+  generatePlanetState,
   hashWorld,
   MINE_REACH,
+  objectById,
   PROTOCOL_VERSION,
   runSystems,
+  schedule,
   SERVER_PORT,
   setTile,
   SNAPSHOT_HZ,
@@ -54,7 +58,9 @@ export function createGameServer(
   planet: PlanetConfig = DEFAULT_PLANET,
   port: number = SERVER_PORT,
 ): GameServer {
-  const world = generatePlanet(planet);
+  const generated = generatePlanetState(planet);
+  const world = generated.world;
+  const simulations = generated.simulations;
   const log = new MessageLog(); // unbounded — fine for dev-length sessions
   const clients = new Map<number, Client>();
   let nextId = 1;
@@ -99,7 +105,15 @@ export function createGameServer(
     }));
     clients.set(id, { id, name: msg.name, ws, state: null });
     ws.send(
-      pack({ type: "welcome", v: PROTOCOL_VERSION, planet: world.config, tick: world.tick, id, players: others }),
+      pack({
+        type: "welcome",
+        v: PROTOCOL_VERSION,
+        planet: world.config,
+        tick: world.tick,
+        objects: world.objects,
+        id,
+        players: others,
+      }),
     );
     const snapshot = new Uint8Array(1 + world.tiles.length);
     snapshot[0] = TAG_TILE_SNAPSHOT;
@@ -132,6 +146,28 @@ export function createGameServer(
     broadcast({ type: "tile", u, v, id: 0 });
   }
 
+  // Due work goes to whichever content module owns the target; what the work
+  // means is the module's business, and the changes it reports are opaque here.
+  function runScheduledWork(): void {
+    for (const due of drainScheduled(world.scheduled, world.tick)) {
+      if (due.target.type !== "object") {
+        throw new Error(`nothing handles scheduled ${due.target.type} work yet`);
+      }
+      const object = objectById(world, due.target.objectId);
+      const simulation = simulations.get(object.kind);
+      if (!simulation) throw new Error(`no simulation for object kind "${object.kind}"`);
+
+      const result = simulation.tick(world, object, due.kind);
+      if (result.changes) {
+        applyObjectChanges(world, object.id, result.changes);
+        broadcast({ type: "object", objectId: object.id, changes: result.changes });
+      }
+      if (result.next) {
+        schedule(world.scheduled, result.next.atTick, due.target, result.next.tickKind);
+      }
+    }
+  }
+
   const systems: System[] = [
     {
       name: "relayPlayers",
@@ -160,6 +196,7 @@ export function createGameServer(
     while (acc >= msPerTick) {
       acc -= msPerTick;
       world.tick++;
+      runScheduledWork();
       runSystems(systems, world.tick);
     }
   }, msPerTick / 2);

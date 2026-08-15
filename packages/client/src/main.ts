@@ -11,6 +11,7 @@ import {
   wrapDelta,
 } from "@game/shared";
 import { loadAtlas } from "./assets";
+import "./content";
 import { createInput } from "./input";
 import { connect, sampleRemote } from "./net";
 import { createRenderer, MAX_ZOOM, MIN_ZOOM, type EntityDraw } from "./render/renderer";
@@ -23,8 +24,13 @@ const canvas = document.getElementById("game") as HTMLCanvasElement;
 const hud = document.getElementById("hud")!;
 
 const params = new URLSearchParams(location.search);
+const requestedPort = params.get("port");
+const serverPort = requestedPort === null ? SERVER_PORT : Number(requestedPort);
+if (!Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65_535) {
+  throw new Error(`invalid server port ${requestedPort}`);
+}
 const net = await connect(
-  `ws://${location.hostname}:${SERVER_PORT}`,
+  `ws://${location.hostname}:${serverPort}`,
   params.get("name") ?? "anon",
 );
 const world = net.world;

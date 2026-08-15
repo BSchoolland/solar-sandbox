@@ -1,15 +1,8 @@
-import {
-  BARK,
-  branchWidthPx,
-  LEAF_NEIGHBOR,
-  TEXELS,
-  woodWidthPx,
-  type BranchAxis,
-  type Sprite,
-  type SpriteLibrary,
-} from "./sprites";
+import { TEXELS, type Sprite, type SpriteLibrary } from "./sprites";
+import { describeBlock } from "./treeArt";
+import { composeTree } from "./treeComposite";
 import { TILE, tileAt, type GridWorld } from "./world";
-import type { BranchBlock, Tree, TreeBlock } from "./tree";
+import type { Tree, TreeBlock } from "./tree";
 
 // The game's near-surface day sky (warpPass daySky), altitude → horizon.
 const SKY_TOP = "#4d8ceb";
@@ -210,93 +203,33 @@ export class GridRenderer {
       x >= 0 && x < width && y >= 0 && y < this.world.height
         ? blocks.get(y * width + x) ?? null
         : null;
-    const structuralAt = (x: number, y: number): boolean => {
-      const block = at(x, y);
-      return block !== null && (block.kind === "wood" || block.kind === "branch");
-    };
-    const leafMask = (x: number, y: number, sides: readonly [number, number, number][]): number => {
-      let mask = 0;
-      for (const [dx, dy, bit] of sides) {
-        if (at(x + dx, y + dy)?.kind === "leaf") mask |= bit;
-      }
-      return mask;
-    };
-
     if (this.classicTrees) {
       this.drawClassicTrees(blocks, left, top);
       return;
     }
 
-    for (const block of blocks.values()) {
-      if (block.kind === "leaf") continue;
-      const rect = this.tileRect(block.x, block.y, left, top);
-      if (!this.visible(rect)) continue;
+    if (blocks.size === 0) return;
 
-      if (block.kind === "seed") {
-        this.blit(this.sprites.seed(), rect);
-        continue;
-      }
-
-      if (block.kind === "wood") {
-        let parentThickness: number | null = null;
-        if (block.parent) {
-          const parent = at(block.parent.x, block.parent.y);
-          if (parent?.kind !== "wood") throw new Error("trunk parent must be wood");
-          parentThickness = parent.thickness;
+    if (this.camera.tilePx < SPRITE_MIN_PX) {
+      for (const block of blocks.values()) {
+        const rect = this.tileRect(block.x, block.y, left, top);
+        if (this.visible(rect)) {
+          this.blit(this.sprites.forDescriptor(describeBlock(block, at)), rect);
         }
-        const cap = at(block.x, block.y - 1)?.kind !== "wood";
-        const spill = leafMask(block.x, block.y, [
-          [-1, 0, LEAF_NEIGHBOR.left],
-          [1, 0, LEAF_NEIGHBOR.right],
-        ]);
-        this.blit(
-          this.sprites.wood(block.thickness, parentThickness, cap, spill, block.x, block.y),
-          rect,
-        );
-        continue;
       }
-
-      const axis: BranchAxis = block.direction.x !== 0 ? "horizontal" : "vertical";
-      const front: -1 | 1 = block.direction.x + block.direction.y === 1 ? 1 : -1;
-      const tip = !structuralAt(block.x + block.direction.x, block.y + block.direction.y);
-      const spill = axis === "horizontal"
-        ? leafMask(block.x, block.y, [[0, -1, LEAF_NEIGHBOR.up], [0, 1, LEAF_NEIGHBOR.down]])
-        : leafMask(block.x, block.y, [[-1, 0, LEAF_NEIGHBOR.left], [1, 0, LEAF_NEIGHBOR.right]]);
-      this.blit(
-        this.sprites.branch(axis, block.thickness, front, tip, spill, block.x, block.y),
-        rect,
-      );
-      this.drawJoint(block, at, left, top);
+      return;
     }
 
-    for (const block of blocks.values()) {
-      if (block.kind !== "leaf") continue;
-      const rect = this.tileRect(block.x, block.y, left, top);
-      if (!this.visible(rect)) continue;
-
-      // A neighbor counts as canopy if it is a leaf, or bark showing this
-      // leaf its flank — that side gets foliage spill, so the two merge.
-      // Bark met end-on (a trunk cap, a branch tip) is a hug instead: full
-      // extent but outlined.
-      let canopy = 0;
-      let wood = 0;
-      for (const [dx, dy, bit] of [
-        [0, -1, LEAF_NEIGHBOR.up],
-        [1, 0, LEAF_NEIGHBOR.right],
-        [0, 1, LEAF_NEIGHBOR.down],
-        [-1, 0, LEAF_NEIGHBOR.left],
-      ] as const) {
-        const neighbor = at(block.x + dx, block.y + dy);
-        if (neighbor === null || neighbor.kind === "seed") continue;
-        const flank = neighbor.kind === "leaf" ||
-          (neighbor.kind === "wood" && dy === 0) ||
-          (neighbor.kind === "branch" &&
-            (neighbor.direction.x !== 0 ? dx === 0 : dy === 0));
-        if (flank) canopy |= bit;
-        else wood |= bit;
-      }
-      this.blit(this.sprites.leaf(block.growthStage, canopy, wood, block.x, block.y), rect);
-    }
+    const composite = composeTree([...blocks.values()]);
+    const rect = this.tileSpanRect(
+      composite.originX,
+      composite.originY,
+      composite.width / TEXELS,
+      composite.height / TEXELS,
+      left,
+      top,
+    );
+    if (this.visible(rect)) this.blit(this.sprites.forComposite(composite), rect);
 
     if (this.debugOverlay && this.camera.tilePx >= 20) this.drawLabels(blocks, left, top);
   }
@@ -339,8 +272,12 @@ export class GridRenderer {
       }
 
       const thickness = tileSize * Math.min(0.9, 0.22 + block.thickness * 0.11);
-      context.fillStyle = block.kind === "branch" ? "#b0794e" : "#9a6846";
-      if (block.kind === "branch" && block.direction.x !== 0) {
+      context.fillStyle = block.kind === "branch"
+        ? "#b0794e"
+        : block.kind === "root"
+          ? "#6d4530"
+          : "#9a6846";
+      if (block.kind !== "wood" && block.direction.x !== 0) {
         context.fillRect(
           rect.sx,
           rect.sy + (rect.sh - thickness) / 2,
@@ -358,62 +295,6 @@ export class GridRenderer {
     }
 
     if (this.camera.tilePx >= 20) this.drawLabels(blocks, left, top);
-  }
-
-  // A branch sprite spans its whole tile along the growth axis, but the bark
-  // it grows out of is narrower than its own tile — fill that junction gap
-  // inside the parent's tile so limbs visibly attach.
-  private drawJoint(
-    block: BranchBlock,
-    at: (x: number, y: number) => TreeBlock | null,
-    left: number,
-    top: number,
-  ): void {
-    if (this.camera.tilePx < SPRITE_MIN_PX) return;
-    const parent = at(block.parent.x, block.parent.y);
-    if (parent === null || (parent.kind !== "wood" && parent.kind !== "branch")) {
-      throw new Error("branch parent must be structural");
-    }
-
-    const crossWidth = branchWidthPx(block.thickness);
-    const c0 = (TEXELS - crossWidth) >> 1;
-    let x0: number, x1: number, y0: number, y1: number;
-    if (block.direction.x !== 0) {
-      if (parent.kind === "branch" && parent.direction.x !== 0) return; // inline: bars already meet
-      const barkWidth =
-        parent.kind === "wood" ? woodWidthPx(parent.thickness) : branchWidthPx(parent.thickness);
-      const b0 = (TEXELS - barkWidth) >> 1;
-      x0 = block.direction.x === 1 ? b0 + barkWidth : 0;
-      x1 = block.direction.x === 1 ? TEXELS : b0;
-      y0 = c0;
-      y1 = c0 + crossWidth;
-    } else {
-      if (parent.kind === "wood") return; // the trunk already spans its tile top to bottom
-      if (parent.direction.y !== 0) return; // inline: bars already meet
-      const barkWidth = branchWidthPx(parent.thickness);
-      const b0 = (TEXELS - barkWidth) >> 1;
-      y0 = block.direction.y === 1 ? b0 + barkWidth : 0;
-      y1 = block.direction.y === 1 ? TEXELS : b0;
-      x0 = c0;
-      x1 = c0 + crossWidth;
-    }
-    if (x1 <= x0 || y1 <= y0) return;
-
-    const rect = this.tileRect(parent.x, parent.y, left, top);
-    const px = (v: number): number => rect.sx + (rect.sw * v) / TEXELS;
-    const py = (v: number): number => rect.sy + (rect.sh * v) / TEXELS;
-    const context = this.context;
-    context.fillStyle = BARK.base;
-    context.fillRect(px(x0), py(y0), px(x1) - px(x0), py(y1) - py(y0));
-
-    context.fillStyle = BARK.edge;
-    if (block.direction.x !== 0) {
-      context.fillRect(px(x0), py(y0), px(x1) - px(x0), rect.sh / TEXELS);
-      context.fillRect(px(x0), py(y1 - 1), px(x1) - px(x0), rect.sh / TEXELS);
-    } else {
-      context.fillRect(px(x0), py(y0), rect.sw / TEXELS, py(y1) - py(y0));
-      context.fillRect(px(x1 - 1), py(y0), rect.sw / TEXELS, py(y1) - py(y0));
-    }
   }
 
   private drawLabels(blocks: ReadonlyMap<number, TreeBlock>, left: number, top: number): void {
@@ -438,13 +319,24 @@ export class GridRenderer {
   // Integer screen edges shared between neighbors, so scaled sprites never
   // leave seams at fractional zoom.
   private tileRect(x: number, y: number, left: number, top: number): ScreenRect {
+    return this.tileSpanRect(x, y, 1, 1, left, top);
+  }
+
+  private tileSpanRect(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    left: number,
+    top: number,
+  ): ScreenRect {
     const sx = Math.floor((x - left) * this.camera.tilePx);
     const sy = Math.floor((y - top) * this.camera.tilePx);
     return {
       sx,
       sy,
-      sw: Math.floor((x + 1 - left) * this.camera.tilePx) - sx,
-      sh: Math.floor((y + 1 - top) * this.camera.tilePx) - sy,
+      sw: Math.floor((x + width - left) * this.camera.tilePx) - sx,
+      sh: Math.floor((y + height - top) * this.camera.tilePx) - sy,
     };
   }
 

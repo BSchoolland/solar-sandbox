@@ -1,6 +1,6 @@
-import { PLAYER, TICK_HZ } from "./config";
+import { PLAYER, TICK_HZ } from "../config";
 import type { InputFrame } from "./input";
-import { isSolidAt, type WorldState } from "./world";
+import { isSolidAt, type WorldState } from "../world/world";
 
 // Positions are the player's center in tile space; +v is down, so "up" is
 // negative and jumping sets a negative vv. Velocities are tiles/second.

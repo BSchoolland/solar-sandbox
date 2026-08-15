@@ -1,6 +1,8 @@
+import { type GrowthMedium } from "./growth";
 import { GridRenderer, type GridPosition } from "./renderer";
 import { loadSpriteLibrary } from "./sprites";
 import { Tree, type TreeBlock, type TreeGrowthConfig } from "./tree";
+import { TreeOccupancy } from "./treeOccupancy";
 import { createTestWorld, tileAt, TILE, type Tile } from "./world";
 
 const canvas = requiredElement("world", HTMLCanvasElement);
@@ -18,10 +20,17 @@ const maxWoodGrowthStage = requiredElement("max-wood-stage", HTMLInputElement);
 const maxBranchGrowthStage = requiredElement("max-branch-stage", HTMLInputElement);
 const maxBranchDepth = requiredElement("max-branch-depth", HTMLInputElement);
 const minimumBranchSeparation = requiredElement("branch-separation", HTMLInputElement);
+const minimumCanopyHeight = requiredElement("minimum-canopy-height", HTMLInputElement);
 const woodStrength = requiredElement("wood-strength", HTMLInputElement);
 const branchStrength = requiredElement("branch-strength", HTMLInputElement);
 const weightlessBranches = requiredElement("weightless-branches", HTMLInputElement);
 const leafSupportStageDifference = requiredElement("leaf-stage-gap", HTMLInputElement);
+const maxRootGrowthStage = requiredElement("max-root-stage", HTMLInputElement);
+const maxRootDepth = requiredElement("max-root-depth", HTMLInputElement);
+const minimumRootBranchDepth = requiredElement("minimum-root-branch-depth", HTMLInputElement);
+const rootStrength = requiredElement("root-strength", HTMLInputElement);
+const rootEnergyPerThickness = requiredElement("root-rate", HTMLInputElement);
+const strategicBias = requiredElement("strategic-bias", HTMLInputElement);
 const tickReadout = requiredElement("tick", HTMLElement);
 const treeReadout = requiredElement("tree-count", HTMLElement);
 const debugOverlay = requiredElement("debug-overlay", HTMLInputElement);
@@ -29,6 +38,7 @@ const classicTrees = requiredElement("classic-trees", HTMLInputElement);
 
 const world = createTestWorld();
 const trees: Tree[] = [];
+const treeOccupancy = new TreeOccupancy();
 const renderer = new GridRenderer(canvas, world, trees, await loadSpriteLibrary());
 
 let hovered: GridPosition | null = null;
@@ -57,11 +67,11 @@ function canvasPoint(event: PointerEvent | WheelEvent): { x: number; y: number }
 }
 
 function treeBlockAt(x: number, y: number): { tree: Tree; block: TreeBlock } | null {
-  for (const tree of trees) {
-    const block = tree.blockAt(x, y);
-    if (block) return { tree, block };
-  }
-  return null;
+  const tree = treeOccupancy.treeAt(x, y);
+  if (!tree) return null;
+  const block = tree.blockAt(x, y);
+  if (!block) throw new Error(`tree occupancy is stale at (${x}, ${y})`);
+  return { tree, block };
 }
 
 function canOccupy(x: number, y: number): boolean {
@@ -69,10 +79,16 @@ function canOccupy(x: number, y: number): boolean {
     tileAt(world, x, y) === TILE.AIR && !treeBlockAt(x, y);
 }
 
-function canTreeOccupy(tree: Tree, x: number, y: number): boolean {
+// Roots treat the grass-topped surface row as the dirt it is; everything
+// else grows through open air.
+function canTreeOccupy(tree: Tree, x: number, y: number, medium: GrowthMedium): boolean {
   if (x < 0 || x >= world.width || y < 0 || y >= world.height) return false;
-  if (tileAt(world, x, y) !== TILE.AIR) return false;
-  return !trees.some((other) => other !== tree && other.hasBlock(x, y));
+  const tile = tileAt(world, x, y);
+  const tileFits = medium === "soil"
+    ? tile === TILE.SOIL || tile === TILE.GRASS
+    : tile === TILE.AIR;
+  if (!tileFits) return false;
+  return !treeOccupancy.occupiedByOther(tree, x, y);
 }
 
 function inspect(screenX: number, screenY: number): void {
@@ -88,8 +104,10 @@ function inspect(screenX: number, screenY: number): void {
           ? `wood ${owned.block.thickness}`
           : owned.block.kind === "branch"
             ? `branch ${owned.block.thickness} · depth ${owned.block.depth}`
-            : `leaf ${owned.block.growthStage}`;
-      coordinates.textContent = `${hovered.x}, ${hovered.y} · ${blockName} · ${owned.tree.energy.toFixed(2)} energy · +${owned.tree.energyProductionPerTick.toFixed(2)}/tick`;
+            : owned.block.kind === "root"
+              ? `root ${owned.block.thickness} · depth ${owned.block.depth}`
+              : `leaf ${owned.block.growthStage}`;
+      coordinates.textContent = `${hovered.x}, ${hovered.y} · ${blockName} · ${owned.tree.energy.toFixed(2)} energy · +${owned.tree.energyProductionPerSecond.toFixed(2)}/s (leaf ${owned.tree.leafEnergyPerSecond.toFixed(2)} · root ${owned.tree.rootEnergyPerSecond.toFixed(2)})`;
     } else {
       coordinates.textContent = `${hovered.x}, ${hovered.y} · ${tileNames[tileAt(world, hovered.x, hovered.y)]}`;
     }
@@ -124,10 +142,18 @@ function plantAt(position: GridPosition): void {
     maxBranchGrowthStage: maxBranchGrowthStage.valueAsNumber,
     maxBranchDepth: maxBranchDepth.valueAsNumber,
     minimumBranchSeparation: minimumBranchSeparation.valueAsNumber,
+    minimumCanopyHeight: minimumCanopyHeight.valueAsNumber,
     woodStrength: woodStrength.valueAsNumber,
     branchStrength: branchStrength.valueAsNumber,
     weightlessBranches: weightlessBranches.valueAsNumber,
     leafSupportStageDifference: leafSupportStageDifference.valueAsNumber,
+    maxRootGrowthStage: maxRootGrowthStage.valueAsNumber,
+    maxRootDepth: maxRootDepth.valueAsNumber,
+    minimumRootBranchDepth: minimumRootBranchDepth.valueAsNumber,
+    rootStrength: rootStrength.valueAsNumber,
+    rootEnergyPerThickness: rootEnergyPerThickness.valueAsNumber,
+    strategicBias: strategicBias.valueAsNumber / 100, // the form asks in percent
+    crownBalance: 0,
   };
   if (
     !isPositiveInteger(growth.maxLeafGrowthStage) ||
@@ -135,17 +161,26 @@ function plantAt(position: GridPosition): void {
     !isPositiveInteger(growth.maxBranchGrowthStage) ||
     !isNonNegativeInteger(growth.maxBranchDepth) ||
     !isNonNegativeInteger(growth.minimumBranchSeparation) ||
+    !isNonNegativeInteger(growth.minimumCanopyHeight) ||
     !isPositive(growth.woodStrength) ||
     !isPositive(growth.branchStrength) ||
     growth.branchStrength >= growth.woodStrength ||
     !isNonNegativeInteger(growth.weightlessBranches) ||
-    !isNonNegativeInteger(growth.leafSupportStageDifference)
+    !isNonNegativeInteger(growth.leafSupportStageDifference) ||
+    !isPositiveInteger(growth.maxRootGrowthStage) ||
+    !isPositiveInteger(growth.maxRootDepth) ||
+    !isNonNegativeInteger(growth.minimumRootBranchDepth) ||
+    !isPositive(growth.rootStrength) ||
+    !isPositive(growth.rootEnergyPerThickness) ||
+    !isFraction(growth.strategicBias)
   ) {
-    setMessage("Growth maxima and strengths must be positive; branch strength must be below trunk strength; branch depth, spacing, weightless threshold, and leaf gap must be non-negative integers.", true);
+    setMessage("Growth maxima and strengths must be positive, with branch strength below trunk strength; canopy height, root-branch depth, branch depth, spacing, weightless threshold, and leaf gap must be non-negative integers; strategy must be between 0% and 100%.", true);
     return;
   }
 
-  trees.push(Tree.plant(x, y, energy, growth));
+  const tree = Tree.plant(x, y, energy, growth);
+  treeOccupancy.add(tree);
+  trees.push(tree);
   updateStats();
   setMessage(`Planted a seed with ${energy} energy.`);
   renderer.draw(hovered);
@@ -222,7 +257,14 @@ function advanceTicks(count: number): void {
   let actions = 0;
   for (let i = 0; i < count; i++) {
     for (const tree of trees) {
-      actions += tree.takeTurn((x, y) => canTreeOccupy(tree, x, y));
+      const action = tree.takeTurnAction(
+        (x, y, medium) => canTreeOccupy(tree, x, y, medium),
+        Math.random,
+      );
+      if (action) {
+        treeOccupancy.apply(tree, action.changes);
+        actions++;
+      }
     }
   }
   const firstTick = tick + 1;
@@ -300,6 +342,10 @@ updateStats();
 
 function isPositive(value: number): boolean {
   return Number.isFinite(value) && value > 0;
+}
+
+function isFraction(value: number): boolean {
+  return Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
 function isPositiveInteger(value: number): boolean {

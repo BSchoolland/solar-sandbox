@@ -4,6 +4,10 @@ dist/
 .DS_Store
 .env
 
+# Agent worktrees: full checkouts of this repo, not content.
+.claude/worktrees/
+
 # Atlas Studio scratch work — practice sprites and reference art are personal,
 # not game assets. Drop the ignore if you want to keep a record of progress.
 packages/client/tools/studio/practice/
+packages/client/tools/tree-studio/practice/

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Tree, type TreeGrowthConfig } from "../../spikes/trees/tree";
+import { Tree, type TreeGrowthConfig } from "../../src/content/trees/tree";
 
 const GROWTH: TreeGrowthConfig = {
   maxLeafGrowthStage: 20,
@@ -7,10 +7,18 @@ const GROWTH: TreeGrowthConfig = {
   maxBranchGrowthStage: 6,
   maxBranchDepth: 3,
   minimumBranchSeparation: 2,
+  minimumCanopyHeight: 0,
   woodStrength: 100,
   branchStrength: 50,
   weightlessBranches: 1,
   leafSupportStageDifference: 3,
+  strategicBias: 0,
+  crownBalance: 0,
+  maxRootGrowthStage: 6,
+  maxRootDepth: 2,
+  minimumRootBranchDepth: 1,
+  rootStrength: 100,
+  rootEnergyPerThickness: 0.5,
 };
 
 const plant = (x: number, y: number, energy: number): Tree =>
@@ -22,7 +30,7 @@ describe("Tree planting", () => {
 
     expect(tree.blocks).toEqual([{ kind: "seed", x: 12, y: 20 }]);
     expect(tree.energy).toBe(75);
-    expect(tree.energyProductionPerTick).toBe(0);
+    expect(tree.energyProductionPerSecond).toBe(0);
   });
 
   test("owns copies of its blocks", () => {
@@ -30,7 +38,7 @@ describe("Tree planting", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 10,
       blocks: [seed],
     });
@@ -44,7 +52,7 @@ describe("Tree planting", () => {
     expect(() => new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 10,
       blocks: [
         { kind: "seed", x: 12, y: 20 },
@@ -110,7 +118,7 @@ describe("temporary growth", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [{ kind: "wood", x: 12, y: 20, thickness: 1, parent: null }],
     });
@@ -124,7 +132,7 @@ describe("temporary growth", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 2, parent: null },
@@ -141,7 +149,7 @@ describe("temporary growth", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [{ kind: "wood", x: 12, y: 20, thickness: 2, parent: null }],
     });
@@ -181,10 +189,18 @@ describe("growth configuration", () => {
       maxBranchGrowthStage: 4,
       maxBranchDepth: 2,
       minimumBranchSeparation: 3,
+      minimumCanopyHeight: 2,
       woodStrength: 4,
       branchStrength: 2,
       weightlessBranches: 1,
       leafSupportStageDifference: 3,
+      strategicBias: 0.5,
+      crownBalance: 0,
+      maxRootGrowthStage: 5,
+      maxRootDepth: 3,
+      minimumRootBranchDepth: 2,
+      rootStrength: 4,
+      rootEnergyPerThickness: 0.25,
     };
     const tree = Tree.plant(12, 20, 100, growth);
 
@@ -196,18 +212,89 @@ describe("growth configuration", () => {
       maxBranchGrowthStage: 4,
       maxBranchDepth: 2,
       minimumBranchSeparation: 3,
+      minimumCanopyHeight: 2,
       woodStrength: 4,
       branchStrength: 2,
       weightlessBranches: 1,
       leafSupportStageDifference: 3,
+      strategicBias: 0.5,
+      crownBalance: 0,
+      maxRootGrowthStage: 5,
+      maxRootDepth: 3,
+      minimumRootBranchDepth: 2,
+      rootStrength: 4,
+      rootEnergyPerThickness: 0.25,
     });
+  });
+
+  test("requires non-negative canopy and root-branch minima", () => {
+    expect(() => Tree.plant(12, 20, 100, {
+      ...GROWTH,
+      minimumCanopyHeight: -1,
+    })).toThrow("minimumCanopyHeight cannot be negative");
+    expect(() => Tree.plant(12, 20, 100, {
+      ...GROWTH,
+      minimumRootBranchDepth: -1,
+    })).toThrow("minimumRootBranchDepth cannot be negative");
+  });
+
+  test("only plans leaves at or above the minimum canopy height", () => {
+    const tree = new Tree({
+      desiredSize: 30,
+      growth: { ...GROWTH, minimumCanopyHeight: 1 },
+      energyProductionPerSecond: 0,
+      energy: 100,
+      blocks: [{ kind: "wood", x: 12, y: 20, thickness: 1, parent: null }],
+    });
+
+    const actions = tree.planActions(() => true).flatMap((group) => group.actions);
+
+    expect(actions.some(({ after }) => after.blockAt(11, 20)?.kind === "leaf")).toBe(false);
+    expect(actions.some(({ after }) => after.blockAt(12, 19)?.kind === "leaf")).toBe(true);
+  });
+
+  test("does not extend a branch below the minimum canopy height", () => {
+    const tree = new Tree({
+      desiredSize: 30,
+      growth: { ...GROWTH, minimumCanopyHeight: 2 },
+      energyProductionPerSecond: 0,
+      energy: 100,
+      blocks: [
+        { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
+        { kind: "wood", x: 12, y: 19, thickness: 1, parent: { x: 12, y: 20 } },
+        { kind: "wood", x: 12, y: 18, thickness: 1, parent: { x: 12, y: 19 } },
+        { kind: "wood", x: 12, y: 17, thickness: 1, parent: { x: 12, y: 18 } },
+        {
+          kind: "branch",
+          x: 11,
+          y: 17,
+          thickness: 1,
+          parent: { x: 12, y: 17 },
+          direction: { x: -1, y: 0 },
+          depth: 1,
+        },
+        {
+          kind: "branch",
+          x: 11,
+          y: 18,
+          thickness: 1,
+          parent: { x: 11, y: 17 },
+          direction: { x: 0, y: 1 },
+          depth: 2,
+        },
+      ],
+    });
+
+    const actions = tree.planActions(() => true).flatMap((group) => group.actions);
+
+    expect(actions.some(({ after }) => after.blockAt(11, 19)?.kind === "branch")).toBe(false);
   });
 
   test("stops leaves at their configured maximum stage", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, maxLeafGrowthStage: 2 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 2, parent: null },
@@ -224,7 +311,7 @@ describe("growth configuration", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, maxWoodGrowthStage: 1 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [{ kind: "wood", x: 12, y: 20, thickness: 1, parent: null }],
     });
@@ -238,15 +325,17 @@ describe("growth configuration", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, leafSupportStageDifference: 2 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
-        { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
+        { kind: "wood", x: 12, y: 22, thickness: 3, parent: null },
+        { kind: "wood", x: 12, y: 21, thickness: 2, parent: { x: 12, y: 22 } },
+        { kind: "wood", x: 12, y: 20, thickness: 1, parent: { x: 12, y: 21 } },
         { kind: "leaf", x: 11, y: 20, growthStage: 3 },
       ],
     });
 
-    tree.takeTurn((x, y) => x === 11 && y === 21, sequence(0, 0.999));
+    tree.takeTurn((x, y) => x === 11 && (y === 21 || y === 22), sequence(0, 0.999));
 
     expect(tree.blockAt(11, 21)).toMatchObject({ kind: "leaf", growthStage: 1 });
   });
@@ -257,7 +346,7 @@ describe("leaves", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -265,7 +354,7 @@ describe("leaves", () => {
       ],
     });
 
-    tree.takeTurn((x, y) => x === 11 && y === 20, sequence(0, 0.999));
+    tree.takeTurn((x, y) => x === 11 && (y === 20 || y === 21), sequence(0, 0.999));
 
     expect(tree.blockAt(11, 20)).toEqual({ kind: "leaf", x: 11, y: 20, growthStage: 1 });
   });
@@ -274,14 +363,14 @@ describe("leaves", () => {
     const below = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [{ kind: "wood", x: 12, y: 20, thickness: 2, parent: null }],
     });
     const thick = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 4, parent: null },
@@ -289,7 +378,7 @@ describe("leaves", () => {
       ],
     });
 
-    below.takeTurn((x, y) => x === 12 && y === 21, () => 0);
+    below.takeTurn((x, y, medium) => medium === "air" && x === 12 && y === 21, () => 0);
     thick.takeTurn((x, y) => x === 11 && y === 20, () => 0);
 
     expect(below.blockAt(12, 21)).toBeNull();
@@ -300,15 +389,17 @@ describe("leaves", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
-        { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
+        { kind: "wood", x: 12, y: 22, thickness: 3, parent: null },
+        { kind: "wood", x: 12, y: 21, thickness: 2, parent: { x: 12, y: 22 } },
+        { kind: "wood", x: 12, y: 20, thickness: 1, parent: { x: 12, y: 21 } },
         { kind: "leaf", x: 11, y: 20, growthStage: 4 },
       ],
     });
 
-    tree.takeTurn((x, y) => x === 11 && y === 21, sequence(0, 0.999));
+    tree.takeTurn((x, y) => x === 11 && (y === 21 || y === 22), sequence(0, 0.999));
 
     expect(tree.blockAt(11, 21)).toEqual({ kind: "leaf", x: 11, y: 21, growthStage: 1 });
   });
@@ -317,7 +408,7 @@ describe("leaves", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -333,12 +424,21 @@ describe("leaves", () => {
   test("growing a leaf one stage costs one energy", () => {
     const tree = new Tree({
       desiredSize: 30,
-      growth: GROWTH,
-      energyProductionPerTick: 0,
+      growth: { ...GROWTH, maxRootGrowthStage: 1 },
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 2, parent: null },
         { kind: "leaf", x: 11, y: 20, growthStage: 1 },
+        {
+          kind: "root",
+          x: 12,
+          y: 21,
+          thickness: 1,
+          parent: { x: 12, y: 20 },
+          direction: { x: 0, y: 1 },
+          depth: 1,
+        },
       ],
     });
 
@@ -348,19 +448,28 @@ describe("leaves", () => {
     expect(tree.energy).toBe(99.25);
   });
 
-  test("each leaf stage produces one quarter energy per tick", () => {
+  test("each leaf stage produces one quarter energy per tick when roots keep up", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0.5,
+      energyProductionPerSecond: 0.5,
       energy: 0,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
         { kind: "leaf", x: 11, y: 20, growthStage: 4 },
+        {
+          kind: "root",
+          x: 12,
+          y: 21,
+          thickness: 2,
+          parent: { x: 12, y: 20 },
+          direction: { x: 0, y: 1 },
+          depth: 1,
+        },
       ],
     });
 
-    expect(tree.energyProductionPerTick).toBe(1.5);
+    expect(tree.energyProductionPerSecond).toBe(1.5);
     tree.takeTurn(() => false, sequence(0.999));
     expect(tree.energy).toBe(1.5);
   });
@@ -369,7 +478,7 @@ describe("leaves", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
@@ -385,27 +494,161 @@ describe("leaves", () => {
     expect(tree.blockAt(12, 20)).toMatchObject({ kind: "wood", thickness: 4 });
   });
 
-  test("wood can replace a leaf directly above it", () => {
+  test("wood pushes a leaf ahead when growing into it", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [{ kind: "wood", x: 12, y: 20, thickness: 1, parent: null }],
     });
 
-    tree.takeTurn((x, y) => x === 12 && y === 19, sequence(0, 0.999));
+    tree.takeTurn(
+      (x, y) => x === 12 && (y === 19 || y === 20),
+      sequence(0, 0.999),
+    );
     expect(tree.blockAt(12, 19)?.kind).toBe("leaf");
 
-    tree.takeTurn((x, y) => x === 12 && y === 19, () => 0);
+    tree.takeTurn((x, y) => x === 12 && (y === 18 || y === 19), () => 0);
 
     expect(tree.blockAt(12, 19)).toMatchObject({
       kind: "wood",
       thickness: 1,
       parent: { x: 12, y: 20 },
     });
-    expect(tree.blocks.filter((block) => block.kind === "leaf")).toHaveLength(0);
-    expect(tree.energy).toBe(98.25);
+    expect(tree.blockAt(12, 18)).toEqual({
+      kind: "leaf",
+      x: 12,
+      y: 18,
+      growthStage: 1,
+    });
+    expect(tree.blocks.filter((block) => block.kind === "leaf")).toHaveLength(1);
+    expect(tree.energy).toBe(98);
+  });
+  test("does not overwrite a leaf when it cannot be pushed", () => {
+    const tree = new Tree({
+      desiredSize: 30,
+      growth: GROWTH,
+      energyProductionPerSecond: 0,
+      energy: 100,
+      blocks: [
+        { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
+        { kind: "leaf", x: 12, y: 19, growthStage: 1 },
+      ],
+    });
+
+    tree.takeTurn(() => false, sequence(0, 0));
+
+    expect(tree.blockAt(12, 19)?.kind).toBe("leaf");
+    expect(tree.blockAt(12, 20)).toMatchObject({ thickness: 2 });
+  });
+
+  test("a pushed leaf crushes the leaf it is shoved into", () => {
+    const tree = new Tree({
+      desiredSize: 30,
+      growth: GROWTH,
+      energyProductionPerSecond: 0,
+      energy: 100,
+      blocks: [
+        { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
+        { kind: "leaf", x: 12, y: 19, growthStage: 4 },
+        { kind: "leaf", x: 12, y: 18, growthStage: 1 },
+      ],
+    });
+
+    tree.takeTurn(() => false, () => 0);
+
+    expect(tree.blockAt(12, 19)).toMatchObject({ kind: "wood", thickness: 1 });
+    expect(tree.blockAt(12, 18)).toEqual({
+      kind: "leaf",
+      x: 12,
+      y: 18,
+      growthStage: 4,
+    });
+    expect(tree.blocks.filter((block) => block.kind === "leaf")).toHaveLength(1);
+  });
+
+  test("no leaf grows in the cell resting on foreign ground", () => {
+    const tree = new Tree({
+      desiredSize: 30,
+      growth: GROWTH,
+      energyProductionPerSecond: 0,
+      energy: 100,
+      blocks: [
+        { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
+        { kind: "wood", x: 12, y: 19, thickness: 1, parent: { x: 12, y: 20 } },
+      ],
+    });
+
+    // (11, 20) is open air, but (11, 21) beneath it is not the tree's.
+    tree.takeTurn((x, y) => x === 11 && y === 20, sequence(0, 0.999));
+
+    expect(tree.blockAt(11, 20)).toBeNull();
+  });
+
+  test("a root in the soil does not let a leaf grow on the ground", () => {
+    const tree = new Tree({
+      desiredSize: 30,
+      growth: GROWTH,
+      energyProductionPerSecond: 0,
+      energy: 100,
+      blocks: [
+        { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
+        { kind: "wood", x: 12, y: 19, thickness: 1, parent: { x: 12, y: 20 } },
+        {
+          kind: "root",
+          x: 12,
+          y: 21,
+          thickness: 2,
+          parent: { x: 12, y: 20 },
+          direction: { x: 0, y: 1 },
+          depth: 1,
+        },
+        {
+          kind: "root",
+          x: 11,
+          y: 21,
+          thickness: 1,
+          parent: { x: 12, y: 21 },
+          direction: { x: -1, y: 0 },
+          depth: 2,
+        },
+      ],
+    });
+
+    tree.takeTurn((x, y) => x === 11 && y === 20, sequence(0, 0.999));
+
+    expect(tree.blockAt(11, 20)).toBeNull();
+  });
+
+  test("a leaf may rest on the tree's own wood", () => {
+    const tree = new Tree({
+      desiredSize: 30,
+      growth: GROWTH,
+      energyProductionPerSecond: 0,
+      energy: 100,
+      blocks: [
+        { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },
+        { kind: "wood", x: 12, y: 19, thickness: 1, parent: { x: 12, y: 20 } },
+        {
+          kind: "branch",
+          x: 11,
+          y: 20,
+          thickness: 1,
+          parent: { x: 12, y: 20 },
+          direction: { x: -1, y: 0 },
+          depth: 1,
+        },
+      ],
+    });
+
+    // (11, 19) sits directly on the tree's own branch at (11, 20).
+    tree.takeTurn(
+      (x, y) => (x === 11 && y === 19) || (x === 11 && y === 20),
+      sequence(0, 0.999),
+    );
+
+    expect(tree.blockAt(11, 19)).toMatchObject({ kind: "leaf", growthStage: 1 });
   });
 });
 
@@ -414,7 +657,7 @@ describe("branches", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 2, parent: null },
@@ -428,11 +671,69 @@ describe("branches", () => {
     expect(tree.blockAt(11, 20)?.kind).toBe("leaf");
   });
 
+  test("a branch cannot replace a leaf resting on foreign ground", () => {
+    const tree = new Tree({
+      desiredSize: 30,
+      growth: GROWTH,
+      energyProductionPerSecond: 0,
+      energy: 100,
+      blocks: [
+        { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
+        { kind: "leaf", x: 11, y: 20, growthStage: 1 },
+      ],
+    });
+
+    tree.takeTurn(
+      (x, y) => (x === 10 && y === 20) || (x === 11 && y === 19),
+      () => 0,
+    );
+
+    expect(tree.blockAt(11, 20)?.kind).toBe("leaf");
+  });
+
+  test("a root in the soil does not let a branch grow on the ground", () => {
+    const tree = new Tree({
+      desiredSize: 30,
+      growth: GROWTH,
+      energyProductionPerSecond: 0,
+      energy: 100,
+      blocks: [
+        { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
+        { kind: "leaf", x: 11, y: 20, growthStage: 1 },
+        {
+          kind: "root",
+          x: 12,
+          y: 21,
+          thickness: 1,
+          parent: { x: 12, y: 20 },
+          direction: { x: 0, y: 1 },
+          depth: 1,
+        },
+        {
+          kind: "root",
+          x: 11,
+          y: 21,
+          thickness: 1,
+          parent: { x: 12, y: 21 },
+          direction: { x: -1, y: 0 },
+          depth: 2,
+        },
+      ],
+    });
+
+    tree.takeTurn(
+      (x, y) => (x === 10 && y === 20) || (x === 11 && y === 19),
+      () => 0,
+    );
+
+    expect(tree.blockAt(11, 20)?.kind).toBe("leaf");
+  });
+
   test("a thickness-one trunk may replace a side leaf with a branch", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: GROWTH,
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 1, parent: null },
@@ -463,7 +764,7 @@ describe("branches", () => {
     const tree = new Tree({
       desiredSize: 30,
       growth: { ...GROWTH, maxWoodGrowthStage: 3, maxBranchGrowthStage: 2 },
-      energyProductionPerTick: 0,
+      energyProductionPerSecond: 0,
       energy: 100,
       blocks: [
         { kind: "wood", x: 12, y: 20, thickness: 3, parent: null },

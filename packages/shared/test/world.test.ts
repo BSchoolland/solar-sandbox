@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { createWorld, DEFAULT_PLANET, setTile, tileAt, wrapDelta } from "../src";
+import {
+  createWorld,
+  DEFAULT_PLANET,
+  GRASS,
+  setTile,
+  topSolidRowAt,
+  tileAt,
+  wrapDelta,
+} from "../src";
 
 describe("wrapDelta", () => {
   const N = 240;
@@ -22,6 +30,22 @@ describe("wrapDelta", () => {
 
   test("fractional positions survive", () => {
     expect(wrapDelta(239.5, 0.5, N)).toBeCloseTo(1);
+  });
+});
+
+describe("topSolidRowAt", () => {
+  test("finds the topmost filled row of a wrapped column", () => {
+    const world = createWorld(DEFAULT_PLANET);
+    setTile(world, 5, 4, GRASS.id);
+    setTile(world, 5, 7, GRASS.id);
+
+    expect(topSolidRowAt(world, 5)).toBe(4);
+    expect(topSolidRowAt(world, 5 + DEFAULT_PLANET.columns)).toBe(4);
+  });
+
+  test("refuses a column of open sky", () => {
+    const world = createWorld(DEFAULT_PLANET);
+    expect(() => topSolidRowAt(world, 5)).toThrow("no solid row");
   });
 });
 
